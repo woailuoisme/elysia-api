@@ -5,6 +5,7 @@ import { USER_ROLES, type UserRole, type UserStatus } from '@/db/schema/users';
 import { type Permission, assertPermission, isAdminRole } from '@/lib/authz';
 import { sha256Hex } from '@/lib/crypto';
 import { ForbiddenError, InvalidTokenError, UnauthorizedError } from '@/lib/errors';
+import { getServices } from '@/services';
 
 export interface AuthPrincipal {
   id: string;
@@ -130,3 +131,7 @@ export function createAuthPlugin(options: AuthPluginOptions) {
       }),
     });
 }
+
+export const authPlugin = createAuthPlugin({
+  findUserById: (id) => getServices().authRepo.findUserById(id),
+});

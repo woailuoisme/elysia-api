@@ -158,7 +158,7 @@ export async function crudScaffold(resourceArg?: string, options: ScaffoldOption
 
   if (!dryRun) {
     process.stdout.write(
-      `\nScaffold complete for ${names.mountPath}. Next: export './${names.pluralKebab}' in src/db/schema/index.ts, mount create${names.pluralPascal}Routes() in src/app.ts, and run bun run db:generate.\n`,
+      `\nScaffold complete for ${names.mountPath}. Next: export './${names.pluralKebab}' in src/db/schema/index.ts, mount ${names.pluralCamel} in src/app.ts, and run bun run db:generate.\n`,
     );
   }
 }

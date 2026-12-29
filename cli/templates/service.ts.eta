@@ -1,5 +1,5 @@
 import { count, desc, eq } from 'drizzle-orm';
-import type { Database } from '@/db';
+import { getDb } from '@/db';
 import { isPgUniqueViolation } from '@/db/errors';
 import { type <%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
 import { generateUuidV7 } from '@/lib/crypto';
@@ -7,101 +7,101 @@ import { ConflictError, NotFoundError } from '@/lib/errors';
 import { type PaginatedResponse, buildPaginatedResponse, normalizePagination } from '@/lib/pagination';
 import * as <%= it.pluralPascal %>Model from './model';
 
-export class <%= it.pluralPascal %>Service {
-  private readonly getDb: () => Database;
+export async function list(input?: {
+  page?: number;
+  pageSize?: number;
+}): Promise<PaginatedResponse<<%= it.pluralPascal %>Model.<%= it.singularPascal %>>> {
+  const { page, pageSize, limit, offset } = normalizePagination(input);
+  const db = getDb();
+  const [[totalRow], rows]: [[{ total: number }?], <%= it.modelName %>[]] = await Promise.all([
+    db.select({ total: count() }).from(<%= it.tableExport %>),
+    db.select().from(<%= it.tableExport %>).orderBy(desc(<%= it.tableExport %>.createdAt)).limit(limit).offset(offset),
+  ]);
+  return buildPaginatedResponse(rows.map(<%= it.pluralPascal %>Model.to<%= it.singularPascal %>), page, pageSize, totalRow?.total ?? 0);
+}
 
-  constructor(getDb: () => Database) {
-    this.getDb = getDb;
+export async function getById(id: string): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+  const rows = await getDb().select().from(<%= it.tableExport %>).where(eq(<%= it.tableExport %>.id, id)).limit(1);
+  const row = rows[0];
+  if (!row) {
+    throw new NotFoundError('<%= it.singularPascal %> not found');
   }
+  return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(row);
+}
 
-  async list(input?: { page?: number; pageSize?: number }): Promise<PaginatedResponse<<%= it.pluralPascal %>Model.<%= it.singularPascal %>>> {
-    const { page, pageSize, limit, offset } = normalizePagination(input);
-    const db = this.getDb();
-    const [[totalRow], rows]: [[{ total: number }?], <%= it.modelName %>[]] = await Promise.all([
-      db.select({ total: count() }).from(<%= it.tableExport %>),
-      db.select().from(<%= it.tableExport %>).orderBy(desc(<%= it.tableExport %>.createdAt)).limit(limit).offset(offset),
-    ]);
-    return buildPaginatedResponse(rows.map(<%= it.pluralPascal %>Model.to<%= it.singularPascal %>), page, pageSize, totalRow?.total ?? 0);
-  }
-
-  async getById(id: string): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
-    const rows = await this.getDb().select().from(<%= it.tableExport %>).where(eq(<%= it.tableExport %>.id, id)).limit(1);
-    const row = rows[0];
-    if (!row) {
-      throw new NotFoundError('<%= it.singularPascal %> not found');
-    }
-    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(row);
-  }
-
-  async create(input: <%= it.pluralPascal %>Model.Post['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
-    const now = new Date();
-    try {
-      const [created] = await this.getDb()
-        .insert(<%= it.tableExport %>)
-        .values({
-          id: generateUuidV7(),
+export async function create(
+  input: <%= it.pluralPascal %>Model.Post['Body'],
+): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+  const now = new Date();
+  try {
+    const [created] = await getDb()
+      .insert(<%= it.tableExport %>)
+      .values({
+        id: generateUuidV7(),
 <% for (const field of it.fields) { %>
 <% if (field.kind === 'timestamp') { %>
 <% if (field.required) { %>
-          <%= field.name %>: input.<%= field.name %> !== undefined ? new Date(input.<%= field.name %>) : undefined,
+        <%= field.name %>: input.<%= field.name %> !== undefined ? new Date(input.<%= field.name %>) : undefined,
 <% } else { %>
-          <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : input.<%= field.name %>,
+        <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : input.<%= field.name %>,
 <% } %>
 <% } else { %>
-          <%= field.name %>: input.<%= field.name %>,
+        <%= field.name %>: input.<%= field.name %>,
 <% } %>
 <% } %>
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
-      if (!created) {
-        throw new Error('Failed to create <%= it.singularCamel %>');
-      }
-      return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(created);
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictError('<%= it.singularPascal %> already exists');
-      }
-      throw error;
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    if (!created) {
+      throw new Error('Failed to create <%= it.singularCamel %>');
     }
+    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(created);
+  } catch (error) {
+    if (isPgUniqueViolation(error)) {
+      throw new ConflictError('<%= it.singularPascal %> already exists');
+    }
+    throw error;
   }
+}
 
-  async update(id: string, input: <%= it.pluralPascal %>Model.ByIdPatch['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
-    try {
-      const [updated] = await this.getDb()
-        .update(<%= it.tableExport %>)
-        .set({
+export async function update(
+  id: string,
+  input: <%= it.pluralPascal %>Model.ByIdPatch['Body'],
+): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+  try {
+    const [updated] = await getDb()
+      .update(<%= it.tableExport %>)
+      .set({
 <% for (const field of it.fields) { %>
 <% if (field.kind === 'timestamp') { %>
-          ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : null } : {}),
+        ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : null } : {}),
 <% } else { %>
-          ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> } : {}),
+        ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> } : {}),
 <% } %>
 <% } %>
-          updatedAt: new Date(),
-        })
-        .where(eq(<%= it.tableExport %>.id, id))
-        .returning();
-      if (!updated) {
-        throw new NotFoundError('<%= it.singularPascal %> not found');
-      }
-      return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(updated);
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictError('<%= it.singularPascal %> already exists');
-      }
-      throw error;
-    }
-  }
-
-  async remove(id: string): Promise<void> {
-    const deleted = await this.getDb()
-      .delete(<%= it.tableExport %>)
+        updatedAt: new Date(),
+      })
       .where(eq(<%= it.tableExport %>.id, id))
-      .returning({ id: <%= it.tableExport %>.id });
-    if (deleted.length === 0) {
+      .returning();
+    if (!updated) {
       throw new NotFoundError('<%= it.singularPascal %> not found');
     }
+    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(updated);
+  } catch (error) {
+    if (isPgUniqueViolation(error)) {
+      throw new ConflictError('<%= it.singularPascal %> already exists');
+    }
+    throw error;
+  }
+}
+
+export async function remove(id: string): Promise<void> {
+  const deleted = await getDb()
+    .delete(<%= it.tableExport %>)
+    .where(eq(<%= it.tableExport %>.id, id))
+    .returning({ id: <%= it.tableExport %>.id });
+  if (deleted.length === 0) {
+    throw new NotFoundError('<%= it.singularPascal %> not found');
   }
 }

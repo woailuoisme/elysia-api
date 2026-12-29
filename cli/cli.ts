@@ -8,6 +8,7 @@ import { createDrizzleAuthRepository } from '@/features/auth/repository';
 import { generateUuidV7 } from '@/lib/crypto';
 import { hashPassword } from '@/lib/password';
 import { loadDotenvFile } from '../database/env';
+import { version as APP_VERSION } from '../package.json';
 import { crudScaffold } from './scaffold';
 import { runSeed, runSeedReset } from './seed';
 
@@ -195,7 +196,7 @@ const scaffoldCommand = defineCommand({
 const main = defineCommand({
   meta: {
     name: 'elysia-api',
-    version: '1.0.50',
+    version: APP_VERSION,
     description: 'CLI tools for elysia-api (migrations, seeding, admin management, CRUD scaffold)',
   },
   subCommands: {

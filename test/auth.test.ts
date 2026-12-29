@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@/app';
 import { ERROR_CODES } from '@/constants';
 import { isPgUniqueViolation } from '@/db/errors';
 import { getClientIp } from '@/lib/request';
+import { configureServices, resetServices } from '@/services';
 import { createMemoryAuthStore, createMemoryMailer } from './helpers/memory-repos';
 
 function extractToken(text: string): string {
@@ -22,15 +23,21 @@ function extractOtp(text: string): string {
 }
 
 describe('auth lifecycle', () => {
+  afterEach(() => {
+    resetServices();
+  });
+
   it('handles sign-up, duplicate conflict, sign-in, refresh rotation, reuse detection, verify-email, and reset-password', async () => {
     const authStore = createMemoryAuthStore();
     const mailer = createMemoryMailer();
-    const app = createApp({
-      rateLimitEnabled: false,
-      cronEnabled: false,
+    configureServices({
       authRepo: authStore.repo,
       adminUsersLister: authStore.lister,
       mailer,
+    });
+    const app = createApp({
+      rateLimitEnabled: false,
+      cronEnabled: false,
     });
     await app.modules;
 
@@ -194,12 +201,14 @@ describe('auth lifecycle', () => {
   it('prevents concurrent refresh rotation and double OTP consumption, and enforces TRUST_PROXY and 23505 detection', async () => {
     const authStore = createMemoryAuthStore();
     const mailer = createMemoryMailer();
-    const app = createApp({
-      rateLimitEnabled: false,
-      cronEnabled: false,
+    configureServices({
       authRepo: authStore.repo,
       adminUsersLister: authStore.lister,
       mailer,
+    });
+    const app = createApp({
+      rateLimitEnabled: false,
+      cronEnabled: false,
     });
     await app.modules;
 

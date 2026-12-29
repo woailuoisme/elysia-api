@@ -46,6 +46,14 @@ describe('crud:scaffold CLI', () => {
       expect(existsSync(join(root, 'src/features/articles/service.ts'))).toBe(true);
       expect(existsSync(join(root, 'test/articles.test.ts'))).toBe(true);
       expect(readFileSync(join(root, 'src/features/articles/index.ts'), 'utf8')).toContain("prefix: '/v1/articles'");
+      expect(readFileSync(join(root, 'src/features/articles/index.ts'), 'utf8')).toContain('export const articles =');
+      expect(readFileSync(join(root, 'src/features/articles/service.ts'), 'utf8')).toContain(
+        'export async function list(',
+      );
+      expect(readFileSync(join(root, 'src/features/articles/index.ts'), 'utf8')).toContain('export const articles =');
+      expect(readFileSync(join(root, 'src/features/articles/service.ts'), 'utf8')).toContain(
+        'export async function list(',
+      );
       expect(readFileSync(join(root, 'src/features/articles/model.ts'), 'utf8')).toContain('UnwrapModels');
 
       await crudScaffold('articles', { rootDir: root, delete: true, withSchema: true });

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@/app';
 import { generateUuidV7 } from '@/lib/crypto';
 import { hashPassword } from '@/lib/password';
+import { configureServices, resetServices } from '@/services';
 import {
   createMemoryAuthStore,
   createMemoryMailer,
@@ -60,14 +61,16 @@ async function setupSeededApp() {
     updatedAt: now,
   });
 
-  const app = createApp({
-    rateLimitEnabled: false,
-    cronEnabled: false,
+  configureServices({
     authRepo: authStore.repo,
     adminUsersLister: authStore.lister,
     mediaRepo,
     mailer,
     storage,
+  });
+  const app = createApp({
+    rateLimitEnabled: false,
+    cronEnabled: false,
   });
   await app.modules;
 
@@ -88,6 +91,10 @@ async function setupSeededApp() {
 }
 
 describe('users, admin, and media features', () => {
+  afterEach(() => {
+    resetServices();
+  });
+
   it('supports 3-state PATCH semantics on /v1/users/me', async () => {
     const { app, login } = await setupSeededApp();
     const token = await login('user@example.com', 'UserPass123!');

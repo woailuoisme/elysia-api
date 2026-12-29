@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia';
 import { env } from '@/config/env';
 import { API_VERSION, ERROR_CODES } from '@/constants';
+import { version as APP_VERSION } from '../../package.json';
 
 export interface DependencyCheckResult {
   ok: boolean;
@@ -44,7 +45,7 @@ export function createHealthPlugin(deps: HealthPluginDeps) {
       // 使用函数 handler，确保全局 hooks 写入的 x-request-id 等响应头不会被静态预计算响应覆盖
       () => ({
         name: env.APP_NAME,
-        version: '1.0.50',
+        version: APP_VERSION,
         apiVersion: API_VERSION,
         status: 'ok' as const,
       }),

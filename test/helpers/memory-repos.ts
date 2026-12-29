@@ -1,7 +1,7 @@
 import type { RefreshSessionRow, VerificationPurpose, VerificationTokenRow } from '@/db/schema/auth';
 import type { MediaRow } from '@/db/schema/media';
 import type { UserRow } from '@/db/schema/users';
-import type { AdminUsersLister } from '@/features/admin/service';
+import type { AdminUsersLister } from '@/features/admin/repository';
 import type { AuthRepository } from '@/features/auth/repository';
 import type { MediaRepository } from '@/features/media/repository';
 import type { MailMessage, Mailer } from '@/lib/mailer';

@@ -5,6 +5,7 @@ import { escape as escapeHtml } from 'es-toolkit';
 import { z } from 'zod';
 import { env } from '@/config/env';
 import { API_VERSION } from '@/constants';
+import { version as APP_VERSION } from '../../package.json';
 
 const OPENAPI_VERSION = '3.1.2' as const;
 const DOCS_PATH = '/docs';
@@ -43,7 +44,7 @@ export function createOpenApiPlugin() {
   const documentation = {
     info: {
       title: env.APP_NAME,
-      version: '1.0.50',
+      version: APP_VERSION,
       description: `RESTful JSON API (${API_VERSION}) — built with Elysia v2 & Bun.`,
     },
     servers: [
