@@ -1,4 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import { utc } from '@date-fns/utc';
+import { addDays, addSeconds, isAfter } from 'date-fns';
 import { env } from '@/config/env';
 import { AUTH_TOKEN } from '@/constants';
 import type { VerificationPurpose } from '@/db/schema/auth';
@@ -39,6 +41,13 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+function hashVerificationInput(
+  purpose: VerificationPurpose,
+  input: { token: string } | { email: string; otp: string },
+): string {
+  return 'token' in input ? sha256Hex(input.token) : hashOtp(purpose, normalizeEmail(input.email), input.otp);
+}
+
 export class AuthService {
   private readonly repo: AuthRepository;
   private readonly mailer: Mailer;
@@ -63,7 +72,7 @@ export class AuthService {
     meta: ClientMeta,
   ): Promise<AuthModel.AuthTokensResponse> {
     const refreshToken = generateOpaqueToken();
-    const expiresAt = new Date(Date.now() + this.refreshTokenTtlDays * 24 * 60 * 60 * 1000);
+    const expiresAt = addDays(new Date(), this.refreshTokenTtlDays, { in: utc });
 
     await this.repo.createRefreshSession({
       id: generateUuidV7(),
@@ -92,9 +101,10 @@ export class AuthService {
 
   /** 创建链接 Token 与 6 位 OTP 双凭证，并通过后台邮件队列发送（失败时执行补偿删除） */
   private async sendDualVerification(user: UserRow, purpose: VerificationPurpose, ttlSeconds: number): Promise<void> {
+    const now = new Date();
     const rawToken = generateOpaqueToken();
     const otp = generateOtpCode();
-    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+    const expiresAt = addSeconds(now, ttlSeconds, { in: utc });
     const tokenRecordId = generateUuidV7();
     const otpRecordId = generateUuidV7();
 
@@ -110,7 +120,7 @@ export class AuthService {
       userId: user.id,
       purpose,
       tokenHash: hashOtp(purpose, user.email, otp),
-      expiresAt: new Date(Date.now() + AUTH_TOKEN.OTP_TTL_SECONDS * 1000),
+      expiresAt: addSeconds(now, AUTH_TOKEN.OTP_TTL_SECONDS, { in: utc }),
     });
 
     const message =
@@ -208,7 +218,7 @@ export class AuthService {
       await this.repo.revokeAllUserSessions(session.userId, now);
       throw new InvalidTokenError('Refresh token has been revoked');
     }
-    if (session.expiresAt.getTime() <= now.getTime()) {
+    if (!isAfter(session.expiresAt, now)) {
       await this.repo.revokeRefreshSessionByHash(tokenHash, now);
       throw new InvalidTokenError('Refresh token has expired');
     }
@@ -224,7 +234,7 @@ export class AuthService {
     }
 
     // 原子抢占轮换权，防止并发刷新同时签发两对新令牌
-    const claimed = await this.repo.revokeRefreshSessionByHash(tokenHash, now);
+    const claimed = await this.repo.revokeRefreshSessionByHash(tokenHash, now, session.userId);
     if (!claimed) {
       await this.repo.revokeAllUserSessions(session.userId, now);
       throw new InvalidTokenError('Refresh token has been revoked');
@@ -235,7 +245,7 @@ export class AuthService {
   async signOut(userId: string, refreshToken?: string): Promise<void> {
     const now = new Date();
     if (refreshToken) {
-      await this.repo.revokeRefreshSessionByHash(sha256Hex(refreshToken), now);
+      await this.repo.revokeRefreshSessionByHash(sha256Hex(refreshToken), now, userId);
       return;
     }
     await this.repo.revokeAllUserSessions(userId, now);
@@ -261,14 +271,14 @@ export class AuthService {
   }
 
   async verifyEmail(input: AuthModel.VerifyEmailPost['Body']): Promise<void> {
-    const hash =
-      'token' in input ? sha256Hex(input.token) : hashOtp('verify_email', normalizeEmail(input.email), input.otp);
+    const hash = hashVerificationInput('verify_email', input);
     const now = new Date();
     await this.repo.withTransaction(async (txRepo) => {
       const record = await txRepo.consumeVerificationToken(hash, 'verify_email', now);
       if (!record) {
         throw new InvalidTokenError('Invalid or expired verification credential');
       }
+      await txRepo.invalidateUserVerificationTokens(record.userId, 'verify_email', now);
       await txRepo.updateUser(record.userId, { emailVerifiedAt: now });
     });
   }
@@ -292,8 +302,7 @@ export class AuthService {
   }
 
   async resetPassword(input: AuthModel.ResetPasswordPost['Body']): Promise<void> {
-    const hash =
-      'token' in input ? sha256Hex(input.token) : hashOtp('reset_password', normalizeEmail(input.email), input.otp);
+    const hash = hashVerificationInput('reset_password', input);
     const now = new Date();
     const passwordHash = await hashPassword(input.newPassword);
     await this.repo.withTransaction(async (txRepo) => {
@@ -301,6 +310,7 @@ export class AuthService {
       if (!record) {
         throw new InvalidTokenError('Invalid or expired reset credential');
       }
+      await txRepo.invalidateUserVerificationTokens(record.userId, 'reset_password', now);
       await txRepo.updateUser(record.userId, {
         passwordHash,
         bumpSessionVersion: true,

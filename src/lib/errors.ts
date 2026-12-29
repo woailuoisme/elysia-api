@@ -107,6 +107,16 @@ function normalizeIssuePath(rawPath: unknown): string {
   return trimmed.replaceAll('/', '.');
 }
 
+function extractIssueMessage(raw: { message?: unknown; summary?: unknown }): string {
+  if (typeof raw.message === 'string' && raw.message.trim().length > 0) {
+    return raw.message.trim();
+  }
+  if (typeof raw.summary === 'string' && raw.summary.trim().length > 0) {
+    return raw.summary.trim();
+  }
+  return 'Invalid value';
+}
+
 /**
  * 将 Elysia v2 ValidationError.all 归集为 API.md 约定的扁平 errors 映射。
  * 严格排除用户提交的原始值（value / found），避免生产环境泄露敏感输入。
@@ -121,12 +131,7 @@ export function formatValidationErrors(error: { all: readonly unknown[] }): Reco
     }
     const raw = issue as { path?: unknown; message?: unknown; summary?: unknown };
     const field = normalizeIssuePath(raw.path);
-    const message =
-      typeof raw.message === 'string' && raw.message.trim().length > 0
-        ? raw.message.trim()
-        : typeof raw.summary === 'string' && raw.summary.trim().length > 0
-          ? raw.summary.trim()
-          : 'Invalid value';
+    const message = extractIssueMessage(raw);
 
     const list = (grouped[field] ??= []);
     if (!list.includes(message)) {

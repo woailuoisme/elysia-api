@@ -29,12 +29,14 @@ export const PAGINATION_DEFAULTS = {
   maxPageSize: 100,
 } as const;
 
+const AUTH_PREFIXES = [`${API_PREFIX}/auth/`, `${API_PREFIX}/admin/auth/`] as const;
+
 export const IDEMPOTENCY_DEFAULTS = {
   headerName: 'idempotency-key',
   keyLength: 36,
   lockTtlMs: 30_000,
   ttlSeconds: 1800,
-  excludedPrefixes: ['/v1/auth/', '/v1/admin/auth/'] as const,
+  excludedPrefixes: AUTH_PREFIXES,
   methods: new Set(['POST', 'PUT', 'PATCH', 'DELETE']),
   nonReplayableHeaders: new Set([
     'set-cookie',
@@ -49,9 +51,16 @@ export const IDEMPOTENCY_DEFAULTS = {
   nonReplayableHeaderPrefixes: ['access-control-', 'x-ratelimit-'] as const,
 } as const;
 
-export const RATE_LIMIT_EXEMPT_PATHS = new Set(['/', '/livez', '/readyz', '/openapi.json', '/docs', '/v1/webhooks']);
+export const RATE_LIMIT_EXEMPT_PATHS = new Set([
+  '/',
+  '/livez',
+  '/readyz',
+  '/openapi.json',
+  '/docs',
+  `${API_PREFIX}/webhooks`,
+]);
 
-export const RATE_LIMIT_AUTH_PREFIXES = ['/v1/auth/', '/v1/admin/auth/'] as const;
+export const RATE_LIMIT_AUTH_PREFIXES = AUTH_PREFIXES;
 
 export const HEALTH_PROBES = new Set(['/livez', '/readyz']);
 

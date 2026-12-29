@@ -76,11 +76,6 @@ export function createApp(deps: AppDeps = {}) {
       idleTimeout: 60,
     },
   })
-    .onStop(async () => {
-      await drainBackgroundEmails(5000);
-      closeRedis();
-      await closeDatabase();
-    })
     .use(requestIdPlugin)
     .use(createServerTimingPlugin())
     .use(createTelemetryPlugin())
@@ -106,7 +101,18 @@ export function createApp(deps: AppDeps = {}) {
     .use(createAuthRoutes({ authPlugin, authService }))
     .use(createUsersRoutes({ authPlugin, usersService }))
     .use(createAdminRoutes({ authPlugin, adminUsersService }))
-    .use(createMediaRoutes({ authPlugin, mediaService }));
+    .use(createMediaRoutes({ authPlugin, mediaService }))
+    .onStop(async (instance) => {
+      const cronJobs = (instance as { store?: { cron?: Record<string, { stop?: () => void }> } }).store?.cron;
+      if (cronJobs) {
+        for (const job of Object.values(cronJobs)) {
+          job?.stop?.();
+        }
+      }
+      await drainBackgroundEmails(5000);
+      closeRedis();
+      await closeDatabase();
+    });
 }
 
 export const app = createApp();

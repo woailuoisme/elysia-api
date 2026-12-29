@@ -1,3 +1,5 @@
+import { utc } from '@date-fns/utc';
+import { isValid, parseISO } from 'date-fns';
 import { type SQL, and, asc, desc, eq, gt, gte, ilike, inArray, lt, lte, ne, or } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { pick, uniq } from 'es-toolkit';
@@ -43,6 +45,20 @@ export interface ParsedQuerySpec {
 }
 
 const DATE_OPERATORS = ['>=', '<=', '<>', '>', '<'] as const;
+const DATE_OPERATOR_MAP = {
+  '>=': 'gte',
+  '<=': 'lte',
+  '<>': 'neq',
+  '>': 'gt',
+  '<': 'lt',
+} as const satisfies Record<(typeof DATE_OPERATORS)[number], ParsedFilterEntry['operator']>;
+
+function splitCsv(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
 
 function parseBooleanValue(raw: string): boolean {
   const normalized = raw.trim().toLowerCase();
@@ -55,9 +71,16 @@ function parseBooleanValue(raw: string): boolean {
   throw new BadRequestError(`Invalid boolean filter value: "${raw}"`);
 }
 
+const STRICT_ISO_DATE_RE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/u;
+
 function parseDateValue(raw: string): Date {
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) {
+  if (!STRICT_ISO_DATE_RE.test(raw)) {
+    throw new BadRequestError(`Invalid date filter value: "${raw}"`);
+  }
+  const normalized = raw.endsWith('z') ? `${raw.slice(0, -1)}Z` : raw;
+  const parsed = parseISO(normalized, { in: utc });
+  if (!isValid(parsed)) {
     throw new BadRequestError(`Invalid date filter value: "${raw}"`);
   }
   return parsed;
@@ -75,8 +98,7 @@ function parseFilterOperator(
         if (!rest) {
           throw new BadRequestError(`Filter "${field}" operator "${op}" requires a value`);
         }
-        const mapped = op === '>=' ? 'gte' : op === '<=' ? 'lte' : op === '<>' ? 'neq' : op === '>' ? 'gt' : 'lt';
-        return { operator: mapped, value: rest };
+        return { operator: DATE_OPERATOR_MAP[op], value: rest };
       }
     }
     return { operator: 'eq', value: rawValue };
@@ -143,10 +165,7 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
       }
 
       const { operator, value } = parseFilterOperator(field, fieldConfig.type, trimmed);
-      const values = value
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
+      const values = splitCsv(value);
       if (values.length === 0) {
         continue;
       }
@@ -164,10 +183,7 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
     }
 
     if (key === 'sort') {
-      const items = rawValue
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
+      const items = splitCsv(rawValue);
 
       sorts = items.map((item) => {
         const entry = parseSortToken(item);
@@ -192,10 +208,7 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
       if (!config.resource || resourceName !== config.resource) {
         throw new BadRequestError(`Sparse fields for resource "${resourceName}" are not allowed`);
       }
-      const requested = rawValue
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
+      const requested = splitCsv(rawValue);
       for (const fieldName of requested) {
         if (!allowedFields[fieldName]) {
           throw new BadRequestError(`Field "${fieldName}" is not allowed for resource "${resourceName}"`);
@@ -223,18 +236,26 @@ function escapeLikePattern(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
 }
 
+function buildComparisonCondition(
+  column: PgColumn,
+  operator: ParsedFilterEntry['operator'],
+  values: readonly (string | boolean | Date)[],
+): SQL | undefined {
+  if (values.length === 0) {
+    return undefined;
+  }
+  if (operator === 'neq') {
+    return values.length === 1 ? ne(column, values[0]) : and(...values.map((value) => ne(column, value)));
+  }
+  return values.length === 1 ? eq(column, values[0]) : inArray(column, values);
+}
+
 function buildFilterCondition(entry: ParsedFilterEntry, fieldConfig: FilterFieldConfig): SQL | undefined {
   const { column, type } = fieldConfig;
   const { operator, values } = entry;
 
   if (type === 'boolean') {
-    const parsedValues = values.map(parseBooleanValue);
-    if (operator === 'neq') {
-      return parsedValues.length === 1
-        ? ne(column, parsedValues[0])
-        : and(...parsedValues.map((value) => ne(column, value)));
-    }
-    return parsedValues.length === 1 ? eq(column, parsedValues[0]) : inArray(column, parsedValues);
+    return buildComparisonCondition(column, operator, values.map(parseBooleanValue));
   }
 
   if (type === 'date') {
@@ -258,10 +279,8 @@ function buildFilterCondition(entry: ParsedFilterEntry, fieldConfig: FilterField
         return lt(column, first);
       case 'lte':
         return lte(column, first);
-      case 'neq':
-        return parsedDates.length === 1 ? ne(column, first) : and(...parsedDates.map((d) => ne(column, d)));
       default:
-        return parsedDates.length === 1 ? eq(column, first) : inArray(column, parsedDates);
+        return buildComparisonCondition(column, operator, parsedDates);
     }
   }
 
@@ -270,11 +289,7 @@ function buildFilterCondition(entry: ParsedFilterEntry, fieldConfig: FilterField
     return patterns.length === 1 ? patterns[0] : or(...patterns);
   }
 
-  if (operator === 'neq') {
-    return values.length === 1 ? ne(column, values[0]) : and(...values.map((v) => ne(column, v)));
-  }
-
-  return values.length === 1 ? eq(column, values[0]) : inArray(column, values);
+  return buildComparisonCondition(column, operator, values);
 }
 
 export function buildDrizzleWhere(parsed: ParsedQuerySpec, config: QueryBuilderConfig): SQL | undefined {

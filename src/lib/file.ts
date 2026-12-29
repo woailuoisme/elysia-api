@@ -74,6 +74,16 @@ function validateAndWrapBytes(bytes: Uint8Array, limits: FileSizeLimits): ReadBi
   return failure ? { ok: false, size: bytes.byteLength, failure } : { ok: true, bytes, size: bytes.byteLength };
 }
 
+export function concatBytes(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array<ArrayBuffer> {
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 async function readStreamWithLimit(stream: ReadableStream, limits: FileSizeLimits): Promise<ReadBinaryResult> {
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -92,12 +102,7 @@ async function readStreamWithLimit(stream: ReadableStream, limits: FileSizeLimit
     return { ok: false, size, failure };
   }
 
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = concatBytes(chunks, size);
   return { ok: true, bytes, size };
 }
 

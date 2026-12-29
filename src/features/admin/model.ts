@@ -18,7 +18,7 @@ export const UsersPost = {
   Body: t.Object(
     {
       email: t.String({ format: 'email', maxLength: 255 }),
-      password: t.String({ minLength: 8, maxLength: 128 }),
+      password: t.String({ minLength: 8, maxLength: 128, pattern: '\\S' }),
       name: t.String({ minLength: 1, maxLength: 100 }),
       bio: t.Optional(t.Nullable(t.String({ maxLength: 500 }))),
       role: t.Optional(t.UnionEnum(USER_ROLES)),
@@ -57,7 +57,7 @@ export const UserPasswordPatch = {
   Params: UserIdParams,
   Body: t.Object(
     {
-      newPassword: t.String({ minLength: 8, maxLength: 128 }),
+      newPassword: t.String({ minLength: 8, maxLength: 128, pattern: '\\S' }),
     },
     { additionalProperties: false },
   ),

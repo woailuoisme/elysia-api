@@ -12,6 +12,13 @@ export const IMAGE_EXTENSION_MIME_MAP = {
   avif: 'image/avif',
 } as const;
 
+export const MEDIA_EXTENSION_MIME_MAP = {
+  ...IMAGE_EXTENSION_MIME_MAP,
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  txt: 'text/plain',
+} as const;
+
 export const SAFE_FOLDER_REGEX = /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/u;
 
 export const ALLOWED_MEDIA_MIME_TYPES = [
@@ -25,6 +32,8 @@ export const ALLOWED_MEDIA_MIME_TYPES = [
   'text/plain',
 ] as const;
 
+export const ALLOWED_MEDIA_EXTENSIONS = Object.keys(MEDIA_EXTENSION_MIME_MAP);
+export const ALLOWED_MEDIA_MIME_SET = new Set<string>(ALLOWED_MEDIA_MIME_TYPES);
 export const ALLOWED_IMAGE_EXTENSIONS = Object.keys(IMAGE_EXTENSION_MIME_MAP);
 export const ALLOWED_IMAGE_MIME_TYPES = new Set<string>(Object.values(IMAGE_EXTENSION_MIME_MAP));
 

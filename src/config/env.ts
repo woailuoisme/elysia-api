@@ -8,6 +8,7 @@ const LogLevelSchema = Type.Union([
   Type.Literal('fatal'),
   Type.Literal('error'),
   Type.Literal('warn'),
+  Type.Literal('warning'),
   Type.Literal('info'),
   Type.Literal('debug'),
   Type.Literal('trace'),
@@ -106,14 +107,14 @@ export function loadEnv(
 
   const candidate: Record<string, unknown> = {
     NODE_ENV: nodeEnvRaw,
-    PORT: parseIntEnv(source.PORT, 3131, 'PORT'),
+    PORT: parseIntEnv(source.PORT, 3151, 'PORT'),
     HOST: source.HOST?.trim() || '0.0.0.0',
     APP_NAME: source.APP_NAME?.trim() || 'elysia-api',
-    APP_URL: source.APP_URL?.trim() || 'http://localhost:3131',
+    APP_URL: source.APP_URL?.trim() || 'http://localhost:3151',
     CORS_ORIGINS: source.CORS_ORIGINS?.trim() ?? (prod ? '' : '*'),
     TRUST_PROXY: parseBoolean(source.TRUST_PROXY, false),
     DB_URL:
-      source.DB_URL?.trim() ??
+      source.DB_URL?.trim() ||
       (useAotPlaceholders
         ? 'postgres://aot:aot@127.0.0.1:5432/aot'
         : prod
@@ -122,10 +123,10 @@ export function loadEnv(
     DB_POOL_MAX: parseIntEnv(source.DB_POOL_MAX, 10, 'DB_POOL_MAX'),
     AUTO_MIGRATE: parseBoolean(source.AUTO_MIGRATE, false),
     REDIS_URL:
-      source.REDIS_URL?.trim() ??
+      source.REDIS_URL?.trim() ||
       (useAotPlaceholders ? 'redis://127.0.0.1:6379' : prod ? '' : 'redis://127.0.0.1:6379'),
     JWT_ACCESS_SECRET:
-      source.JWT_ACCESS_SECRET?.trim() ??
+      source.JWT_ACCESS_SECRET?.trim() ||
       (useAotPlaceholders
         ? 'aot-build-placeholder-secret-32chars!'
         : prod

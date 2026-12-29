@@ -1,6 +1,8 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { getDb } from '@/db';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
+
+const log = getAppLogger('db');
 
 export async function runMigrations(migrationsFolder = './database/migrations'): Promise<void> {
   const db = getDb();
@@ -8,5 +10,5 @@ export async function runMigrations(migrationsFolder = './database/migrations'):
   if (result && 'exitCode' in result) {
     throw new Error(`Database migration failed with exitCode=${result.exitCode}`);
   }
-  logger.info({ migrationsFolder }, 'Database migrations applied');
+  log.info('Database migrations applied', { migrationsFolder });
 }

@@ -13,12 +13,37 @@ export interface ParsedFieldSpec {
   typeboxCreate: string;
   typeboxUpdate: string;
   typeboxResource: string;
-  sampleValue: string;
 }
 
 const VALID_KINDS = new Set<FieldKind>(['text', 'int', 'boolean', 'timestamp', 'uuid']);
 
-function toDrizzleDef(columnName: string, kind: FieldKind, required: boolean, unique: boolean, def?: string): string {
+function validateAndFormatDefault(kind: FieldKind, def: string, token: string): string {
+  if (kind === 'int') {
+    if (!/^-?\d+$/u.test(def)) {
+      throw new Error(`Invalid integer default "${def}" in "${token}"`);
+    }
+    return `default(${def})`;
+  }
+  if (kind === 'boolean') {
+    if (def !== 'true' && def !== 'false') {
+      throw new Error(`Invalid boolean default "${def}" in "${token}". Expected true or false`);
+    }
+    return `default(${def})`;
+  }
+  if (kind === 'timestamp' && def === 'now()') {
+    return 'defaultNow()';
+  }
+  return `default('${def.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}')`;
+}
+
+function toDrizzleDef(
+  columnName: string,
+  kind: FieldKind,
+  required: boolean,
+  unique: boolean,
+  def: string | undefined,
+  token: string,
+): string {
   const base =
     kind === 'int'
       ? `integer('${columnName}')`
@@ -37,11 +62,7 @@ function toDrizzleDef(columnName: string, kind: FieldKind, required: boolean, un
     parts.push('unique()');
   }
   if (def !== undefined) {
-    if (kind === 'boolean' || kind === 'int') {
-      parts.push(`default(${def})`);
-    } else {
-      parts.push(`default('${def.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}')`);
-    }
+    parts.push(validateAndFormatDefault(kind, def, token));
   }
   return parts.join('.');
 }
@@ -49,7 +70,8 @@ function toDrizzleDef(columnName: string, kind: FieldKind, required: boolean, un
 function toTypebox(
   kind: FieldKind,
   required: boolean,
-): { create: string; update: string; resource: string; sample: string } {
+  hasDefault: boolean,
+): { create: string; update: string; resource: string } {
   const base =
     kind === 'int'
       ? 't.Integer()'
@@ -60,29 +82,17 @@ function toTypebox(
           : kind === 'uuid'
             ? "t.String({ format: 'uuid' })"
             : 't.String({ minLength: 1 })';
-  const sample =
-    kind === 'int'
-      ? '1'
-      : kind === 'boolean'
-        ? 'true'
-        : kind === 'timestamp'
-          ? `'${new Date().toISOString()}'`
-          : kind === 'uuid'
-            ? `'019572d4-a6c8-78b1-8cf0-281b94c032a1'`
-            : `'sample'`;
   if (required) {
     return {
-      create: base,
+      create: hasDefault ? `t.Optional(${base})` : base,
       update: `t.Optional(${base})`,
       resource: base,
-      sample,
     };
   }
   return {
     create: `t.Optional(t.Nullable(${base}))`,
     update: `t.Optional(t.Nullable(${base}))`,
     resource: `t.Nullable(${base})`,
-    sample,
   };
 }
 
@@ -101,18 +111,24 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
   }
 
   return tokens.map((token) => {
-    const parts = token.split(':');
-    const rawName = parts[0]?.trim();
-    const rawTypeAndMod = parts[1]?.trim();
-    const modifiers = parts.slice(2).map((m) => m.trim().toLowerCase());
+    const firstColon = token.indexOf(':');
+    if (firstColon <= 0) {
+      throw new Error(`Invalid field spec "${token}". Expected format: name:type[!?][=default][:unique]`);
+    }
+    const rawName = token.slice(0, firstColon).trim();
+    let remainder = token.slice(firstColon + 1).trim();
+    const unique = remainder.toLowerCase().endsWith(':unique');
+    if (unique) {
+      remainder = remainder.slice(0, -':unique'.length).trim();
+    }
 
-    if (!rawName || !rawTypeAndMod) {
+    if (!rawName || !remainder) {
       throw new Error(`Invalid field spec "${token}". Expected format: name:type[!?][=default][:unique]`);
     }
 
-    const eqIndex = rawTypeAndMod.indexOf('=');
-    const defaultValue = eqIndex >= 0 ? rawTypeAndMod.slice(eqIndex + 1).trim() : undefined;
-    const typeWithFlag = eqIndex >= 0 ? rawTypeAndMod.slice(0, eqIndex).trim() : rawTypeAndMod;
+    const eqIndex = remainder.indexOf('=');
+    const defaultValue = eqIndex >= 0 ? remainder.slice(eqIndex + 1).trim() : undefined;
+    const typeWithFlag = eqIndex >= 0 ? remainder.slice(0, eqIndex).trim() : remainder;
     const hasRequiredFlag = typeWithFlag.endsWith('!');
     const hasOptionalFlag = typeWithFlag.endsWith('?');
     const kind = typeWithFlag.replace(/[!?]$/u, '').toLowerCase() as FieldKind;
@@ -122,10 +138,9 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
     }
 
     const required = hasRequiredFlag || (!hasOptionalFlag && defaultValue !== undefined);
-    const unique = modifiers.includes('unique');
     const name = camelCase(rawName);
     const columnName = snakeCase(rawName);
-    const tb = toTypebox(kind, required);
+    const tb = toTypebox(kind, required, defaultValue !== undefined);
 
     return {
       name,
@@ -134,11 +149,10 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
       required,
       unique,
       defaultValue,
-      drizzleDef: toDrizzleDef(columnName, kind, required, unique, defaultValue),
+      drizzleDef: toDrizzleDef(columnName, kind, required, unique, defaultValue, token),
       typeboxCreate: tb.create,
       typeboxUpdate: tb.update,
       typeboxResource: tb.resource,
-      sampleValue: tb.sample,
     };
   });
 }

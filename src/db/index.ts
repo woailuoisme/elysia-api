@@ -1,6 +1,6 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { inAotBuild } from 'elysia';
-import { withTimeout } from 'es-toolkit';
+import { round, withTimeout } from 'es-toolkit';
 import { Pool } from 'pg';
 import { env } from '@/config/env';
 
@@ -33,16 +33,17 @@ export function getDb(): Database {
 
 export async function pingDatabase(timeoutMs = 2500): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
   const startedAt = performance.now();
+  const elapsedMs = () => round(performance.now() - startedAt, 2);
   try {
     await withTimeout(() => getPool().query('SELECT 1'), timeoutMs);
     return {
       ok: true,
-      latencyMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      latencyMs: elapsedMs(),
     };
   } catch (error) {
     return {
       ok: false,
-      latencyMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      latencyMs: elapsedMs(),
       error: error instanceof Error ? error.message : 'Database connection error',
     };
   }

@@ -11,8 +11,24 @@ describe('crud:scaffold CLI', () => {
     expect(parsed).toHaveLength(4);
     expect(parsed[0]).toMatchObject({ name: 'title', columnName: 'title', required: true, unique: false });
     expect(parsed[1]).toMatchObject({ name: 'slug', unique: true, required: true });
-    expect(parsed[2]).toMatchObject({ name: 'published', kind: 'boolean', defaultValue: 'false', required: true });
+    expect(parsed[2]).toMatchObject({
+      name: 'published',
+      kind: 'boolean',
+      defaultValue: 'false',
+      required: true,
+      typeboxCreate: 't.Optional(t.Boolean())',
+      typeboxResource: 't.Boolean()',
+    });
     expect(parsed[3]?.drizzleDef).toContain("default('it\\'s')");
+
+    const tsSpec = parseFieldSpecs('publishedAt:timestamp=2026-01-01T00:00:00Z:unique');
+    expect(tsSpec[0]).toMatchObject({
+      name: 'publishedAt',
+      kind: 'timestamp',
+      defaultValue: '2026-01-01T00:00:00Z',
+      unique: true,
+    });
+    expect(() => parseFieldSpecs('count:int=abc')).toThrow();
   });
 
   it('generates and deletes scaffolded Elysia feature files in a temp directory', async () => {

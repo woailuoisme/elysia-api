@@ -1,7 +1,9 @@
 import { inAotBuild } from 'elysia';
-import { withTimeout } from 'es-toolkit';
+import { round, withTimeout } from 'es-toolkit';
 import { env } from '@/config/env';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
+
+const log = getAppLogger('redis');
 
 let redisInstance: Bun.RedisClient | undefined;
 let connectPromise: Promise<Bun.RedisClient> | undefined;
@@ -20,7 +22,7 @@ export function getRedis(): Bun.RedisClient {
     // oxlint-disable-next-line unicorn/prefer-add-event-listener -- Bun.RedisClient exposes onclose only
     client.onclose = (error) => {
       if (redisInstance === client) {
-        logger.warn({ err: error }, 'Redis client closed');
+        log.warn('Redis client closed', { err: error });
       }
     };
     redisInstance = client;
@@ -44,6 +46,7 @@ export async function ensureRedisConnected(): Promise<Bun.RedisClient> {
 
 export async function pingRedis(timeoutMs = 2000): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
   const startedAt = performance.now();
+  const elapsedMs = () => round(performance.now() - startedAt, 2);
   try {
     const reply: string = await withTimeout(async () => {
       const client = await ensureRedisConnected();
@@ -52,18 +55,18 @@ export async function pingRedis(timeoutMs = 2000): Promise<{ ok: boolean; latenc
     if (reply !== 'PONG') {
       return {
         ok: false,
-        latencyMs: Math.round((performance.now() - startedAt) * 100) / 100,
+        latencyMs: elapsedMs(),
         error: `Unexpected Redis ping reply: ${reply}`,
       };
     }
     return {
       ok: true,
-      latencyMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      latencyMs: elapsedMs(),
     };
   } catch (error) {
     return {
       ok: false,
-      latencyMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      latencyMs: elapsedMs(),
       error: error instanceof Error ? error.message : 'Redis connection error',
     };
   }

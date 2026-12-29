@@ -43,7 +43,7 @@ export function createOpenApiPlugin() {
   const documentation = {
     info: {
       title: env.APP_NAME,
-      version: '1.0.0',
+      version: '1.0.50',
       description: `RESTful JSON API (${API_VERSION}) — built with Elysia v2 & Bun.`,
     },
     servers: [

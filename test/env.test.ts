@@ -5,7 +5,7 @@ describe('loadEnv', () => {
   it('applies safe development defaults when env is empty', () => {
     const parsed = loadEnv({});
     expect(parsed.NODE_ENV).toBe('development');
-    expect(parsed.PORT).toBe(3131);
+    expect(parsed.PORT).toBe(3151);
     expect(parsed.BODY_MAX_BYTES).toBe(1024 * 1024);
     expect(parsed.AUTO_MIGRATE).toBe(false);
     expect(parsed.OPENAPI_DOCS_ENABLED).toBe(true);

@@ -2,7 +2,9 @@ import { escape as escapeHtml, withTimeout } from 'es-toolkit';
 import { type Transporter, createTransport } from 'nodemailer';
 import { Resend } from 'resend';
 import { env, isTest } from '@/config/env';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
+
+const log = getAppLogger('mailer');
 
 export interface MailMessage {
   to: string;
@@ -77,10 +79,10 @@ export class ResendMailer implements Mailer {
 export class LoggingMailer implements Mailer {
   async send(message: MailMessage): Promise<void> {
     await Promise.resolve();
-    logger.info(
-      { to: maskEmail(message.to), subject: message.subject },
-      'Email delivery skipped (RESEND_API_KEY not configured)',
-    );
+    log.info('Email delivery skipped (RESEND_API_KEY not configured)', {
+      to: maskEmail(message.to),
+      subject: message.subject,
+    });
   }
 }
 
@@ -144,14 +146,15 @@ export async function dispatchEmail(
     .send(message)
     .then(() => undefined)
     .catch(async (error: unknown) => {
-      logger.error(
-        { err: error, to: maskEmail(message.to), subject: message.subject },
-        'Background email dispatch failed',
-      );
+      log.error('Background email dispatch failed', {
+        err: error,
+        to: maskEmail(message.to),
+        subject: message.subject,
+      });
       try {
         await options?.onFailure?.(error);
       } catch (cleanupError) {
-        logger.warn({ err: cleanupError, to: maskEmail(message.to) }, 'Email failure compensation callback failed');
+        log.warn('Email failure compensation callback failed', { err: cleanupError, to: maskEmail(message.to) });
       }
     })
     .finally(() => {

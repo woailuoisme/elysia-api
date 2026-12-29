@@ -77,6 +77,22 @@ describe('query-builder', () => {
     const badDate = parseQueryString('?filter[createdAt]=>invalid-date', config);
     expect(() => buildDrizzleWhere(badDate, config)).toThrow(BadRequestError);
 
+    for (const loose of [
+      '1',
+      'foo 2025',
+      '2026-02-30',
+      '2025',
+      '2026-01',
+      '2026-01-01T12:00:00Zfoo',
+      '2026-01-01T12:00:00+99:00',
+    ]) {
+      const parsed = parseQueryString(`?filter[createdAt]=>=${encodeURIComponent(loose)}`, config);
+      expect(() => buildDrizzleWhere(parsed, config)).toThrow(BadRequestError);
+    }
+
+    const lowerZ = parseQueryString('?filter[createdAt]=>=2026-01-01T12:00:00z', config);
+    expect(buildDrizzleWhere(lowerZ, config)).toBeDefined();
+
     const multiDateRange = parseQueryString('?filter[createdAt]=>=2026-01-01,2026-01-02', config);
     expect(() => buildDrizzleWhere(multiDateRange, config)).toThrow(BadRequestError);
   });

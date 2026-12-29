@@ -2,7 +2,7 @@ import { Elysia } from 'elysia';
 import { env } from '@/config/env';
 import { API_PREFIX, ERROR_CODES, REQUEST_ID_HEADER } from '@/constants';
 import { toErrorBody } from '@/lib/errors';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
 import {
   type RateLimitStore,
   RedisRateLimitStore,
@@ -12,6 +12,8 @@ import {
 } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request';
 import { getRequestId } from '@/plugins/request-id';
+
+const log = getAppLogger('rate-limit');
 
 export interface RateLimitPluginOptions {
   enabled?: boolean;
@@ -75,7 +77,7 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}) {
       }
       return undefined;
     } catch (error) {
-      logger.error({ err: error, requestId: getRequestId(request), path: pathname }, 'Rate limiter store unavailable');
+      log.error('Rate limiter store unavailable', { err: error, requestId: getRequestId(request), path: pathname });
       set.headers[REQUEST_ID_HEADER] = getRequestId(request);
       return status(503, toErrorBody(ERROR_CODES.SERVICE_UNAVAILABLE, 'Rate limit service unavailable'));
     }

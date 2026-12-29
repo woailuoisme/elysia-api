@@ -81,9 +81,9 @@ export function createMemoryAuthStore() {
       const row = sessionsByHash.get(tokenHash);
       return row ? { ...row } : null;
     },
-    async revokeRefreshSessionByHash(tokenHash, revokedAt) {
+    async revokeRefreshSessionByHash(tokenHash, revokedAt, userId) {
       const row = sessionsByHash.get(tokenHash);
-      if (row && !row.revokedAt) {
+      if (row && !row.revokedAt && (userId === undefined || row.userId === userId)) {
         row.revokedAt = revokedAt;
         return true;
       }
@@ -112,6 +112,13 @@ export function createMemoryAuthStore() {
       }
       row.usedAt = now;
       return { ...row };
+    },
+    async invalidateUserVerificationTokens(userId, purpose, usedAt) {
+      for (const row of tokensByHash.values()) {
+        if (row.userId === userId && row.purpose === purpose && !row.usedAt) {
+          row.usedAt = usedAt;
+        }
+      }
     },
     async deleteVerificationTokenById(id) {
       for (const [key, row] of tokensByHash.entries()) {

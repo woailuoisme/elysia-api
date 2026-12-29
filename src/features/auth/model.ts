@@ -68,7 +68,7 @@ export const SignUpEmailPost = {
   Body: t.Object(
     {
       email: t.String({ format: 'email', maxLength: 255 }),
-      password: t.String({ minLength: 8, maxLength: 128 }),
+      password: t.String({ minLength: 8, maxLength: 128, pattern: '\\S' }),
       name: t.String({ minLength: 1, maxLength: 100 }),
     },
     { additionalProperties: false },
@@ -104,17 +104,18 @@ export const ChangePasswordPost = {
 };
 export type ChangePasswordPost = UnwrapModels<typeof ChangePasswordPost>;
 
+const TokenCredentialSchema = z.strictObject({
+  token: z.string().min(20).max(256),
+});
+
+const OtpCredentialSchema = z.strictObject({
+  email: z.email().max(255),
+  otp: z.string().regex(/^\d{6}$/, { error: 'OTP must be a 6-digit code' }),
+});
+
 // 支持链接 token 或 email + 6 位 OTP 双模式验证邮箱
 export const VerifyEmailPost = {
-  Body: z.union([
-    z.strictObject({
-      token: z.string().min(20).max(256),
-    }),
-    z.strictObject({
-      email: z.email().max(255),
-      otp: z.string().regex(/^\d{6}$/, { error: 'OTP must be a 6-digit code' }),
-    }),
-  ]),
+  Body: z.union([TokenCredentialSchema, OtpCredentialSchema]),
 };
 export type VerifyEmailPost = UnwrapModels<typeof VerifyEmailPost>;
 
@@ -131,15 +132,8 @@ export type ForgotPasswordPost = UnwrapModels<typeof ForgotPasswordPost>;
 // 支持链接 token 或 email + 6 位 OTP 双模式重置密码
 export const ResetPasswordPost = {
   Body: z.union([
-    z.strictObject({
-      token: z.string().min(20).max(256),
-      newPassword: NewPasswordSchema,
-    }),
-    z.strictObject({
-      email: z.email().max(255),
-      otp: z.string().regex(/^\d{6}$/, { error: 'OTP must be a 6-digit code' }),
-      newPassword: NewPasswordSchema,
-    }),
+    TokenCredentialSchema.extend({ newPassword: NewPasswordSchema }),
+    OtpCredentialSchema.extend({ newPassword: NewPasswordSchema }),
   ]),
 };
 export type ResetPasswordPost = UnwrapModels<typeof ResetPasswordPost>;

@@ -1,6 +1,6 @@
 import { EXCEL } from '@/constants';
 import { ValidationFailedError } from '@/lib/errors';
-import { readBinaryWithLimit, verifyFileSignature } from '@/lib/file';
+import { concatBytes, readBinaryWithLimit, verifyFileSignature } from '@/lib/file';
 
 export type ExcelBinaryInput = File | Blob | ArrayBuffer | Uint8Array;
 
@@ -36,16 +36,6 @@ interface ParsedZipEntry {
 
 function isXmlArchiveEntry(name: string): boolean {
   return name.endsWith('.xml') || name.endsWith('.xml.rels');
-}
-
-function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array<ArrayBuffer> {
-  const merged = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
 }
 
 function buildStoreZipArchive(entries: readonly StoreZipEntry[]): Uint8Array<ArrayBuffer> {
@@ -116,10 +106,7 @@ async function inflateEntryWithLimit(
   maxBytes: number,
   collect: boolean,
 ): Promise<{ size: number; data?: Uint8Array<ArrayBuffer> }> {
-  const normalized =
-    compressedSlice.buffer instanceof ArrayBuffer
-      ? (compressedSlice as Uint8Array<ArrayBuffer>)
-      : new Uint8Array(compressedSlice);
+  const normalized = toOwnedUint8Array(compressedSlice);
   const stream = new Blob([normalized]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -134,7 +121,7 @@ async function inflateEntryWithLimit(
         chunks.push(value);
       }
     }
-    return collect ? { size: total, data: concatChunks(chunks, total) } : { size: total };
+    return collect ? { size: total, data: concatBytes(chunks, total) } : { size: total };
   } catch (err) {
     if (err instanceof ValidationFailedError) {
       throw err;

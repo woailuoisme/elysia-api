@@ -1,8 +1,9 @@
 import { count, desc, eq } from 'drizzle-orm';
 import type { Database } from '@/db';
+import { isPgUniqueViolation } from '@/db/errors';
 import { type <%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
 import { generateUuidV7 } from '@/lib/crypto';
-import { NotFoundError } from '@/lib/errors';
+import { ConflictError, NotFoundError } from '@/lib/errors';
 import { type PaginatedResponse, buildPaginatedResponse, normalizePagination } from '@/lib/pagination';
 import * as <%= it.pluralPascal %>Model from './model';
 
@@ -16,13 +17,10 @@ export class <%= it.pluralPascal %>Service {
   async list(input?: { page?: number; pageSize?: number }): Promise<PaginatedResponse<<%= it.pluralPascal %>Model.<%= it.singularPascal %>>> {
     const { page, pageSize, limit, offset } = normalizePagination(input);
     const db = this.getDb();
-    const [totalRow] = await db.select({ total: count() }).from(<%= it.tableExport %>);
-    const rows: <%= it.modelName %>[] = await db
-      .select()
-      .from(<%= it.tableExport %>)
-      .orderBy(desc(<%= it.tableExport %>.createdAt))
-      .limit(limit)
-      .offset(offset);
+    const [[totalRow], rows]: [[{ total: number }?], <%= it.modelName %>[]] = await Promise.all([
+      db.select({ total: count() }).from(<%= it.tableExport %>),
+      db.select().from(<%= it.tableExport %>).orderBy(desc(<%= it.tableExport %>.createdAt)).limit(limit).offset(offset),
+    ]);
     return buildPaginatedResponse(rows.map(<%= it.pluralPascal %>Model.to<%= it.singularPascal %>), page, pageSize, totalRow?.total ?? 0);
   }
 
@@ -37,31 +35,64 @@ export class <%= it.pluralPascal %>Service {
 
   async create(input: <%= it.pluralPascal %>Model.Post['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
     const now = new Date();
-    const [created] = await this.getDb()
-      .insert(<%= it.tableExport %>)
-      .values({
-        id: generateUuidV7(),
-        ...input,
-        createdAt: now,
-        updatedAt: now,
-      } as typeof <%= it.tableExport %>.$inferInsert)
-      .returning();
-    if (!created) {
-      throw new Error('Failed to create <%= it.singularCamel %>');
+    try {
+      const [created] = await this.getDb()
+        .insert(<%= it.tableExport %>)
+        .values({
+          id: generateUuidV7(),
+<% for (const field of it.fields) { %>
+<% if (field.kind === 'timestamp') { %>
+<% if (field.required) { %>
+          <%= field.name %>: input.<%= field.name %> !== undefined ? new Date(input.<%= field.name %>) : undefined,
+<% } else { %>
+          <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : input.<%= field.name %>,
+<% } %>
+<% } else { %>
+          <%= field.name %>: input.<%= field.name %>,
+<% } %>
+<% } %>
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      if (!created) {
+        throw new Error('Failed to create <%= it.singularCamel %>');
+      }
+      return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(created);
+    } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        throw new ConflictError('<%= it.singularPascal %> already exists');
+      }
+      throw error;
     }
-    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(created);
   }
 
   async update(id: string, input: <%= it.pluralPascal %>Model.ByIdPatch['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
-    const [updated] = await this.getDb()
-      .update(<%= it.tableExport %>)
-      .set({ ...input, updatedAt: new Date() } as Partial<typeof <%= it.tableExport %>.$inferInsert>)
-      .where(eq(<%= it.tableExport %>.id, id))
-      .returning();
-    if (!updated) {
-      throw new NotFoundError('<%= it.singularPascal %> not found');
+    try {
+      const [updated] = await this.getDb()
+        .update(<%= it.tableExport %>)
+        .set({
+<% for (const field of it.fields) { %>
+<% if (field.kind === 'timestamp') { %>
+          ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> ? new Date(input.<%= field.name %>) : null } : {}),
+<% } else { %>
+          ...(input.<%= field.name %> !== undefined ? { <%= field.name %>: input.<%= field.name %> } : {}),
+<% } %>
+<% } %>
+          updatedAt: new Date(),
+        })
+        .where(eq(<%= it.tableExport %>.id, id))
+        .returning();
+      if (!updated) {
+        throw new NotFoundError('<%= it.singularPascal %> not found');
+      }
+      return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(updated);
+    } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        throw new ConflictError('<%= it.singularPascal %> already exists');
+      }
+      throw error;
     }
-    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(updated);
   }
 
   async remove(id: string): Promise<void> {

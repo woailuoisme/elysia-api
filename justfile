@@ -1,14 +1,14 @@
 set shell := ["bash", "-uc"]
 set dotenv-load := true
 
-app_port := env("PORT", "3131")
+app_port := env("PORT", "3151")
 
 # 默认目标：显示所有可用指令
 default:
     @just --list
 
-# 释放端口占用（默认 PORT=3131，亦可指定：`just kill-port 8080`）
-kill-port port=env("PORT", "3131"):
+# 释放端口占用（默认 PORT=3151，亦可指定：`just kill-port 8080`）
+kill-port port=env("PORT", "3151"):
     lsof -ti:{{ port }} | xargs kill -9 2>/dev/null || true
 
 # === 核心服务 ===

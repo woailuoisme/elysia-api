@@ -25,7 +25,6 @@ export function createAuthRoutes(deps: { authPlugin: ReturnType<typeof createAut
       'auth.signInEmail': AuthModel.SignInEmailPost.Body,
       'auth.refresh': AuthModel.RefreshPost.Body,
       'auth.tokens': AuthModel.AuthTokensResponseSchema,
-      'auth.user': AuthModel.PublicUserSchema,
     })
     .post(
       '/sign-up/email',

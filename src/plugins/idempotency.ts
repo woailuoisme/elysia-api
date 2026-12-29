@@ -1,7 +1,7 @@
 import { Elysia, ElysiaStatus } from 'elysia';
 import { env } from '@/config/env';
 import { ERROR_CODES, IDEMPOTENCY_DEFAULTS, REQUEST_ID_HEADER } from '@/constants';
-import { sha256Hex } from '@/lib/crypto';
+import { generateUuidV7, sha256Hex } from '@/lib/crypto';
 import { toErrorBody } from '@/lib/errors';
 import {
   type IdempotencyStore,
@@ -9,35 +9,104 @@ import {
   buildIdempotencyKeys,
   filterReplayableHeaders,
   isIdempotencyExcluded,
+  isNullBodyStatus,
   isValidIdempotencyKey,
 } from '@/lib/idempotency';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
+import { type ServerWithRequestIp, getClientIp } from '@/lib/request';
 import { getRequestId } from '@/plugins/request-id';
+
+const log = getAppLogger('idempotency');
 
 export interface IdempotencyPluginOptions {
   ttlSeconds?: number;
   lockTtlMs?: number;
+  trustProxy?: boolean;
   store?: IdempotencyStore;
-  resolveScope?: (request: Request) => string;
+  resolveScope?: (request: Request, server?: ServerWithRequestIp | null) => string;
 }
 
 interface PendingIdempotencyEntry {
   cacheKey: string;
   lockKey: string;
+  ownerToken: string;
   ttlSeconds: number;
 }
 
 const pendingEntries = new WeakMap<Request, PendingIdempotencyEntry>();
 
-function defaultResolveScope(request: Request): string {
-  const auth = request.headers.get('authorization');
-  if (auth && auth.startsWith('Bearer ')) {
-    const token = auth.slice(7).trim();
-    if (token) {
-      return `bearer:${sha256Hex(token).slice(0, 32)}`;
+interface SerializedResponse {
+  status: number;
+  body: string;
+  headers: Headers;
+}
+
+async function serializeResponse(
+  responseValue: unknown,
+  set: { status?: number | string; headers: Record<string, unknown> },
+): Promise<SerializedResponse | null> {
+  let status = typeof set.status === 'number' ? set.status : 200;
+  let payload: unknown = responseValue;
+  const headers = new Headers();
+
+  for (const [k, v] of Object.entries(set.headers)) {
+    if (typeof v === 'string') {
+      headers.set(k, v);
     }
   }
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+
+  if (payload instanceof ElysiaStatus) {
+    status = payload.status;
+    if (payload.headers) {
+      for (const [k, v] of Object.entries(payload.headers)) {
+        headers.set(k, v);
+      }
+    }
+    payload = payload.response;
+  }
+
+  if (payload instanceof Response) {
+    status = payload.status;
+    payload.headers.forEach((v, k) => headers.set(k, v));
+    const body = status >= 200 && status < 400 && !isNullBodyStatus(status) ? await payload.clone().text() : '';
+    return { status, body, headers };
+  }
+
+  if (
+    payload instanceof ReadableStream ||
+    payload instanceof Blob ||
+    payload instanceof ArrayBuffer ||
+    ArrayBuffer.isView(payload)
+  ) {
+    // 流式或二进制响应不写入幂等缓存
+    return null;
+  }
+
+  if (isNullBodyStatus(status) || payload === undefined || payload === null) {
+    return { status, body: '', headers };
+  }
+
+  if (typeof payload === 'string') {
+    if (!headers.has('content-type')) {
+      headers.set('content-type', 'text/plain; charset=utf-8');
+    }
+    return { status, body: payload, headers };
+  }
+
+  if (!headers.has('content-type')) {
+    headers.set('content-type', 'application/json; charset=utf-8');
+  }
+  return { status, body: JSON.stringify(payload), headers };
+}
+
+function defaultResolveScope(request: Request, server: ServerWithRequestIp | null | undefined, trustProxy: boolean) {
+  const auth = request.headers.get('authorization');
+  const bearerMatch = auth ? /^Bearer\s+(.+)$/i.exec(auth.trim()) : null;
+  const token = bearerMatch?.[1]?.trim();
+  if (token) {
+    return `bearer:${sha256Hex(token).slice(0, 32)}`;
+  }
+  const ip = getClientIp(request, server, trustProxy) ?? 'unknown';
   const ua = request.headers.get('user-agent')?.slice(0, 64) || 'unknown';
   return `anon:${sha256Hex(`${ip}|${ua}`).slice(0, 24)}`;
 }
@@ -45,14 +114,55 @@ function defaultResolveScope(request: Request): string {
 export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) {
   const ttlSeconds = options.ttlSeconds ?? env.IDEMPOTENCY_TTL_SECONDS;
   const lockTtlMs = options.lockTtlMs ?? IDEMPOTENCY_DEFAULTS.lockTtlMs;
+  const trustProxy = options.trustProxy ?? env.TRUST_PROXY;
   const store = options.store ?? new RedisIdempotencyStore();
-  const resolveScope = options.resolveScope ?? defaultResolveScope;
+  const resolveScope = options.resolveScope ?? ((request, server) => defaultResolveScope(request, server, trustProxy));
+
+  const persistAndUnlock = async (
+    request: Request,
+    responseValue: unknown,
+    set: { status?: number | string; headers: Record<string, unknown> },
+  ): Promise<void> => {
+    const pending = pendingEntries.get(request);
+    if (!pending) {
+      return;
+    }
+    pendingEntries.delete(request);
+
+    try {
+      const serialized = await serializeResponse(responseValue, set);
+      if (!serialized) {
+        return;
+      }
+      if (
+        serialized.status >= 200 &&
+        serialized.status < 400 &&
+        Buffer.byteLength(serialized.body, 'utf8') <= env.BODY_MAX_BYTES
+      ) {
+        await store.set(
+          pending.cacheKey,
+          {
+            status: serialized.status,
+            body: serialized.body,
+            headers: filterReplayableHeaders(serialized.headers),
+          },
+          pending.ttlSeconds,
+        );
+      }
+    } catch (error) {
+      log.warn('Failed to persist idempotency response', { err: error, requestId: getRequestId(request) });
+    } finally {
+      await store.releaseLock(pending.lockKey, pending.ownerToken).catch((error: unknown) => {
+        log.warn('Failed to release idempotency lock', { err: error, requestId: getRequestId(request) });
+      });
+    }
+  };
 
   return new Elysia({
     name: 'idempotency',
-    seed: `${ttlSeconds}:${lockTtlMs}`,
+    seed: `${ttlSeconds}:${lockTtlMs}:${trustProxy ? '1' : '0'}`,
   })
-    .onRequest(async ({ request, set, status }) => {
+    .onRequest(async ({ request, set, server, status }) => {
       const key = request.headers.get(IDEMPOTENCY_DEFAULTS.headerName)?.trim();
       if (!key) {
         return undefined;
@@ -68,13 +178,13 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
         return status(400, toErrorBody(ERROR_CODES.BAD_REQUEST, 'Idempotency-Key must be a 36-character UUID'));
       }
 
-      const scope = resolveScope(request);
+      const scope = resolveScope(request, server);
       const { cacheKey, lockKey } = buildIdempotencyKeys(scope, request.method, pathname, key);
 
       try {
         const cached = await store.get(cacheKey);
         if (cached) {
-          return new Response(cached.body, {
+          return new Response(isNullBodyStatus(cached.status) ? null : cached.body, {
             status: cached.status,
             headers: {
               ...cached.headers,
@@ -83,7 +193,8 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
           });
         }
 
-        const locked = await store.acquireLock(lockKey, lockTtlMs);
+        const ownerToken = generateUuidV7();
+        const locked = await store.acquireLock(lockKey, lockTtlMs, ownerToken);
         if (!locked) {
           set.headers['retry-after'] = '1';
           set.headers[REQUEST_ID_HEADER] = getRequestId(request);
@@ -93,84 +204,20 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
           );
         }
 
-        pendingEntries.set(request, { cacheKey, lockKey, ttlSeconds });
+        pendingEntries.set(request, { cacheKey, lockKey, ownerToken, ttlSeconds });
         return undefined;
       } catch (error) {
-        logger.error({ err: error, requestId: getRequestId(request), path: pathname }, 'Idempotency store unavailable');
+        log.error('Idempotency store unavailable', { err: error, requestId: getRequestId(request), path: pathname });
         set.headers[REQUEST_ID_HEADER] = getRequestId(request);
         return status(503, toErrorBody(ERROR_CODES.SERVICE_UNAVAILABLE, 'Idempotency store unavailable'));
       }
     })
+    .onAfterHandle('global', async ({ request, responseValue, set }) => {
+      await persistAndUnlock(request, responseValue, set);
+    })
     .onAfterResponse('global', async ({ request, responseValue, set }) => {
-      const pending = pendingEntries.get(request);
-      if (!pending) {
-        return;
-      }
-      pendingEntries.delete(request);
-
-      try {
-        let status = typeof set.status === 'number' ? set.status : 200;
-        let payload: unknown = responseValue;
-        let body = '';
-        const headers = new Headers();
-
-        for (const [k, v] of Object.entries(set.headers)) {
-          if (typeof v === 'string') {
-            headers.set(k, v);
-          }
-        }
-
-        if (payload instanceof ElysiaStatus) {
-          status = payload.status;
-          if (payload.headers) {
-            for (const [k, v] of Object.entries(payload.headers)) {
-              headers.set(k, v);
-            }
-          }
-          payload = payload.response;
-        }
-
-        if (payload instanceof Response) {
-          status = payload.status;
-          payload.headers.forEach((v, k) => headers.set(k, v));
-          if (status >= 200 && status < 400 && status !== 204) {
-            body = await payload.clone().text();
-          }
-        } else if (payload instanceof ReadableStream || payload instanceof Blob || payload instanceof ArrayBuffer) {
-          // 流式或二进制响应不写入幂等缓存
-          return;
-        } else if (status === 204 || payload === undefined || payload === null) {
-          body = '';
-        } else if (typeof payload === 'string') {
-          if (!headers.has('content-type')) {
-            headers.set('content-type', 'text/plain; charset=utf-8');
-          }
-          body = payload;
-        } else {
-          if (!headers.has('content-type')) {
-            headers.set('content-type', 'application/json; charset=utf-8');
-          }
-          body = JSON.stringify(payload);
-        }
-
-        if (status >= 200 && status < 400 && Buffer.byteLength(body, 'utf8') <= env.BODY_MAX_BYTES) {
-          await store.set(
-            pending.cacheKey,
-            {
-              status,
-              body,
-              headers: filterReplayableHeaders(headers),
-            },
-            pending.ttlSeconds,
-          );
-        }
-      } catch (error) {
-        logger.warn({ err: error, requestId: getRequestId(request) }, 'Failed to persist idempotency response');
-      } finally {
-        await store.releaseLock(pending.lockKey).catch((error: unknown) => {
-          logger.warn({ err: error, requestId: getRequestId(request) }, 'Failed to release idempotency lock');
-        });
-      }
+      // 兜底：若路由被前序钩子提前短路或绕过 onAfterHandle，仍释放锁并按需写入缓存
+      await persistAndUnlock(request, responseValue, set);
     })
     .onError('global', async ({ request }) => {
       const pending = pendingEntries.get(request);
@@ -178,8 +225,8 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
         return;
       }
       pendingEntries.delete(request);
-      await store.releaseLock(pending.lockKey).catch((error: unknown) => {
-        logger.warn({ err: error, requestId: getRequestId(request) }, 'Failed to release idempotency lock on error');
+      await store.releaseLock(pending.lockKey, pending.ownerToken).catch((error: unknown) => {
+        log.warn('Failed to release idempotency lock on error', { err: error, requestId: getRequestId(request) });
       });
     });
 }

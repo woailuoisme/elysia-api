@@ -3,6 +3,7 @@ import { Elysia } from 'elysia';
 import { env } from '@/config/env';
 import { USER_ROLES, type UserRole, type UserStatus } from '@/db/schema/users';
 import { type Permission, assertPermission, isAdminRole } from '@/lib/authz';
+import { sha256Hex } from '@/lib/crypto';
 import { ForbiddenError, InvalidTokenError, UnauthorizedError } from '@/lib/errors';
 
 export interface AuthPrincipal {
@@ -57,6 +58,18 @@ function isValidPayload(payload: unknown): payload is { sub: string; email: stri
   );
 }
 
+async function verifyAccessPayload(request: Request, verify: (jwt?: string) => Promise<unknown>) {
+  const token = extractBearerToken(request.headers.get('authorization'));
+  if (!token) {
+    throw new UnauthorizedError('Authentication required');
+  }
+  const payload = await verify(token);
+  if (!payload || !isValidPayload(payload)) {
+    throw new InvalidTokenError('Invalid or expired access token');
+  }
+  return payload;
+}
+
 export function createAuthPlugin(options: AuthPluginOptions) {
   const secret = options.jwtSecret ?? env.JWT_ACCESS_SECRET;
   const issuer = options.jwtIssuer ?? env.JWT_ISSUER;
@@ -64,16 +77,10 @@ export function createAuthPlugin(options: AuthPluginOptions) {
   const exp = options.jwtAccessTtl ?? env.JWT_ACCESS_TTL;
 
   const verifyAdminFromRequest = async (
-    token: string | undefined,
+    request: Request,
     verify: (jwt?: string) => Promise<unknown>,
   ): Promise<LiveAdminRecord> => {
-    if (!token) {
-      throw new UnauthorizedError('Authentication required');
-    }
-    const payload = await verify(token);
-    if (!payload || !isValidPayload(payload)) {
-      throw new InvalidTokenError('Invalid or expired access token');
-    }
+    const payload = await verifyAccessPayload(request, verify);
     // 管理端每请求实时查库，确保禁用/降级/修改邮箱后会话立即失效
     const user = await options.findUserById(payload.sub);
     if (!user || user.status !== 'active' || user.sessionVersion !== payload.sv) {
@@ -85,7 +92,7 @@ export function createAuthPlugin(options: AuthPluginOptions) {
     return user;
   };
 
-  return new Elysia({ name: 'auth-plugin', seed: `${issuer}:${audience}:${exp}` })
+  return new Elysia({ name: 'auth-plugin', seed: `${sha256Hex(secret).slice(0, 12)}:${issuer}:${audience}:${exp}` })
     .use(
       jwt({
         name: 'accessJwt',
@@ -98,14 +105,7 @@ export function createAuthPlugin(options: AuthPluginOptions) {
     .macro({
       requireAuth: {
         async derive({ request, accessJwt }) {
-          const token = extractBearerToken(request.headers.get('authorization'));
-          if (!token) {
-            throw new UnauthorizedError('Authentication required');
-          }
-          const payload = await accessJwt.verify(token);
-          if (!payload || !isValidPayload(payload)) {
-            throw new InvalidTokenError('Invalid or expired access token');
-          }
+          const payload = await verifyAccessPayload(request, (jwtToken) => accessJwt.verify(jwtToken));
           const authUser: AuthPrincipal = {
             id: payload.sub,
             email: payload.email,
@@ -117,15 +117,13 @@ export function createAuthPlugin(options: AuthPluginOptions) {
       },
       requireAdmin: {
         async derive({ request, accessJwt }) {
-          const token = extractBearerToken(request.headers.get('authorization'));
-          const adminUser = await verifyAdminFromRequest(token, (jwtToken) => accessJwt.verify(jwtToken));
+          const adminUser = await verifyAdminFromRequest(request, (jwtToken) => accessJwt.verify(jwtToken));
           return { adminUser };
         },
       },
       requirePermission: (permission: Permission) => ({
         async derive({ request, accessJwt }) {
-          const token = extractBearerToken(request.headers.get('authorization'));
-          const adminUser = await verifyAdminFromRequest(token, (jwtToken) => accessJwt.verify(jwtToken));
+          const adminUser = await verifyAdminFromRequest(request, (jwtToken) => accessJwt.verify(jwtToken));
           await assertPermission(adminUser.role, permission);
           return { adminUser };
         },

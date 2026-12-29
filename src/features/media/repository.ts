@@ -25,11 +25,13 @@ export function createDrizzleMediaRepository(getDb: () => Database): MediaReposi
     async list({ ownerId, limit, offset }) {
       const db = getDb();
       const countQuery = db.select({ total: count() }).from(media);
-      const [countResult] = await (ownerId ? countQuery.where(eq(media.ownerId, ownerId)) : countQuery);
-
       const rowsQuery = db.select().from(media);
-      const scoped = ownerId ? rowsQuery.where(eq(media.ownerId, ownerId)) : rowsQuery;
-      const rows = await scoped.orderBy(desc(media.createdAt)).limit(limit).offset(offset);
+      const scopedCount = ownerId ? countQuery.where(eq(media.ownerId, ownerId)) : countQuery;
+      const scopedRows = ownerId ? rowsQuery.where(eq(media.ownerId, ownerId)) : rowsQuery;
+      const [[countResult], rows] = await Promise.all([
+        scopedCount,
+        scopedRows.orderBy(desc(media.createdAt)).limit(limit).offset(offset),
+      ]);
 
       return {
         rows,

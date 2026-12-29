@@ -65,12 +65,11 @@ export function createDrizzleAdminUsersLister(getDb: () => Database): AdminUsers
 
       const db = getDb();
       const baseCountQuery = db.select({ total: count() }).from(users);
-      const [countResult] = await (whereClause ? baseCountQuery.where(whereClause) : baseCountQuery);
-
       const baseRowsQuery = db.select().from(users);
+      const countQuery = whereClause ? baseCountQuery.where(whereClause) : baseCountQuery;
       const filtered = whereClause ? baseRowsQuery.where(whereClause) : baseRowsQuery;
       const ordered = orderBy.length > 0 ? filtered.orderBy(...orderBy) : filtered;
-      const rows = await ordered.limit(limit).offset(offset);
+      const [[countResult], rows] = await Promise.all([countQuery, ordered.limit(limit).offset(offset)]);
 
       return {
         rows,
@@ -79,6 +78,8 @@ export function createDrizzleAdminUsersLister(getDb: () => Database): AdminUsers
     },
   };
 }
+
+const EXPORT_MAX_ROWS = 1000;
 
 const EXPORT_COLUMNS: ExcelColumn<AdminModel.PublicUser>[] = [
   { header: 'ID', type: String, value: (row) => neutralizeFormulaInjection(row.id), width: 38 },
@@ -115,7 +116,6 @@ export class AdminUsersService {
   }
 
   async exportUsersExcel(url: string): Promise<{ buffer: Buffer; truncated: boolean }> {
-    const EXPORT_MAX_ROWS = 1000;
     const parsed = parseQueryString(url, ADMIN_USERS_QUERY_CONFIG);
     const { rows } = await this.lister.list({ parsed, limit: EXPORT_MAX_ROWS + 1, offset: 0 });
     const truncated = rows.length > EXPORT_MAX_ROWS;

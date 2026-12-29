@@ -17,13 +17,9 @@ async function start(): Promise<void> {
       hostname: env.HOST,
     },
     (server) => {
-      logger.info(
-        {
-          host: server.hostname,
-          port: server.port,
-        },
-        `${env.APP_NAME} is listening`,
-      );
+      logger.info('Server listening', {
+        url: `http://${server.hostname}:${server.port}`,
+      });
     },
   );
 
@@ -33,13 +29,13 @@ async function start(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    logger.info({ signal }, 'Graceful shutdown initiated');
+    logger.info('Graceful shutdown initiated', { signal });
     try {
       await app.stop();
       logger.info('Shutdown complete');
       process.exit(0);
     } catch (error) {
-      logger.error({ err: error }, 'Error during graceful shutdown');
+      logger.error('Error during graceful shutdown', { err: error });
       process.exit(1);
     }
   };
@@ -54,7 +50,7 @@ async function start(): Promise<void> {
 
 if (!inAotBuild()) {
   void start().catch((error: unknown) => {
-    logger.fatal({ err: error }, 'Failed to start server');
+    logger.fatal('Failed to start server', { err: error });
     process.exit(1);
   });
 }

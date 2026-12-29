@@ -6,10 +6,10 @@ import { createIdempotencyPlugin } from '@/plugins/idempotency';
 import { requestIdPlugin } from '@/plugins/request-id';
 
 function createMemoryIdempotencyStore(): IdempotencyStore & {
-  locks: Set<string>;
+  locks: Map<string, string>;
   entries: Map<string, StoredIdempotentResponse>;
 } {
-  const locks = new Set<string>();
+  const locks = new Map<string, string>();
   const entries = new Map<string, StoredIdempotentResponse>();
 
   return {
@@ -18,15 +18,17 @@ function createMemoryIdempotencyStore(): IdempotencyStore & {
     async get(key) {
       return entries.get(key) ?? null;
     },
-    async acquireLock(lockKey) {
+    async acquireLock(lockKey, _ttlMs, ownerToken) {
       if (locks.has(lockKey)) {
         return false;
       }
-      locks.add(lockKey);
+      locks.set(lockKey, ownerToken);
       return true;
     },
-    async releaseLock(lockKey) {
-      locks.delete(lockKey);
+    async releaseLock(lockKey, ownerToken) {
+      if (locks.get(lockKey) === ownerToken) {
+        locks.delete(lockKey);
+      }
     },
     async set(key, value) {
       entries.set(key, value);
@@ -157,5 +159,68 @@ describe('idempotency plugin', () => {
     );
     expect(r503.status).toBe(503);
     expect((await r503.json()) as { code: string }).toMatchObject({ code: ERROR_CODES.SERVICE_UNAVAILABLE });
+  });
+
+  it('replays 204 responses with null body, enforces owner-token unlock, and honors trustProxy + case-insensitive Bearer', async () => {
+    const store = createMemoryIdempotencyStore();
+    let deleteCount = 0;
+
+    const app = new Elysia()
+      .use(requestIdPlugin)
+      .use(createIdempotencyPlugin({ store, trustProxy: false }))
+      .delete('/v1/items/1', ({ status }) => {
+        deleteCount += 1;
+        return status(204);
+      });
+
+    const first = await app.handle(
+      new Request('http://localhost/v1/items/1', {
+        method: 'DELETE',
+        headers: {
+          'idempotency-key': VALID_KEY,
+          authorization: 'bearer token-abc',
+          'x-forwarded-for': '1.2.3.4',
+        },
+      }),
+    );
+    expect(first.status).toBe(204);
+
+    // 同一 bearer token（大小写不同）命中 204 回放，不抛 null-body TypeError
+    const second = await app.handle(
+      new Request('http://localhost/v1/items/1', {
+        method: 'DELETE',
+        headers: {
+          'idempotency-key': VALID_KEY,
+          authorization: 'Bearer token-abc',
+          'x-forwarded-for': '9.9.9.9',
+        },
+      }),
+    );
+    expect(second.status).toBe(204);
+    expect(deleteCount).toBe(1);
+
+    // 匿名请求在 trustProxy=false 下修改伪造的 x-forwarded-for 仍共享相同 anon scope
+    const anon1 = await app.handle(
+      new Request('http://localhost/v1/items/1', {
+        method: 'DELETE',
+        headers: { 'idempotency-key': VALID_KEY, 'x-forwarded-for': '1.1.1.1' },
+      }),
+    );
+    const anon2 = await app.handle(
+      new Request('http://localhost/v1/items/1', {
+        method: 'DELETE',
+        headers: { 'idempotency-key': VALID_KEY, 'x-forwarded-for': '2.2.2.2' },
+      }),
+    );
+    expect(anon1.status).toBe(204);
+    expect(anon2.status).toBe(204);
+    expect(deleteCount).toBe(2);
+
+    // ownerToken 不匹配时不可释放他人锁
+    await store.acquireLock('shared-lock', 1000, 'owner-a');
+    await store.releaseLock('shared-lock', 'owner-b');
+    expect(store.locks.get('shared-lock')).toBe('owner-a');
+    await store.releaseLock('shared-lock', 'owner-a');
+    expect(store.locks.has('shared-lock')).toBe(false);
   });
 });

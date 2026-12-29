@@ -2,7 +2,9 @@ import { Patterns, cron } from '@elysia/cron';
 import { Elysia, inAotBuild } from 'elysia';
 import { isTest } from '@/config/env';
 import type { AuthRepository } from '@/features/auth/repository';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
+
+const log = getAppLogger('cron');
 
 export interface CronPluginDeps {
   enabled?: boolean;
@@ -22,10 +24,10 @@ export function createCronPlugin(deps: CronPluginDeps) {
       try {
         const deleted = await deps.authRepo.deleteExpiredRecords(new Date());
         if (deleted.sessions > 0 || deleted.tokens > 0) {
-          logger.info(deleted, 'Cleaned up expired auth records');
+          log.info('Cleaned up expired auth records', deleted);
         }
       } catch (error) {
-        logger.error({ err: error }, 'Failed to clean up expired auth records');
+        log.error('Failed to clean up expired auth records', { err: error });
       }
     },
   });

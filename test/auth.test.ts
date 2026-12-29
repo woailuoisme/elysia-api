@@ -64,7 +64,8 @@ describe('auth lifecycle', () => {
     );
     expect(dupRes.status).toBe(409);
 
-    // 3. 通过 6 位 OTP 验证邮箱（测试双模式之一）
+    // 3. 通过 6 位 OTP 验证邮箱后，同批链接 token 也立即失效
+    const verifyToken = extractToken(mailer.sent[0]!.text);
     const verifyOtp = extractOtp(mailer.sent[0]!.text);
     const verifyRes = await app.handle(
       new Request('http://localhost/v1/auth/verify-email', {
@@ -74,6 +75,15 @@ describe('auth lifecycle', () => {
       }),
     );
     expect(verifyRes.status).toBe(204);
+
+    const siblingTokenRes = await app.handle(
+      new Request('http://localhost/v1/auth/verify-email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: verifyToken }),
+      }),
+    );
+    expect(siblingTokenRes.status).toBe(401);
 
     // 3b. 获取当前会话 GET /v1/auth/get-session
     const sessionRes = await app.handle(

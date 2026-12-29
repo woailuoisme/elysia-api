@@ -13,7 +13,7 @@ services:
     env_file:
       - ../../.env.production
     ports:
-      - '127.0.0.1:${APP_PORT:-3131}:${CONTAINER_PORT:-3131}'
+      - '127.0.0.1:${APP_PORT:-3151}:${CONTAINER_PORT:-3151}'
     deploy:
       resources:
         limits:

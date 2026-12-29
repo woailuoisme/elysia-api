@@ -15,7 +15,7 @@ export const media = pgTable(
     size: integer('size').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('media_owner_id_idx').on(table.ownerId)],
+  (table) => [index('media_owner_id_created_at_idx').on(table.ownerId, table.createdAt)],
 );
 
 export type MediaRow = typeof media.$inferSelect;

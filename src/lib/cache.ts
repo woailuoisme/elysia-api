@@ -1,6 +1,8 @@
 import { uniq, withTimeout } from 'es-toolkit';
-import { logger } from '@/lib/logger';
+import { getAppLogger } from '@/lib/logger';
 import { ensureRedisConnected } from '@/lib/redis';
+
+const log = getAppLogger('cache');
 
 const REDIS_CONNECT_TIMEOUT_MS = 5000;
 const REDIS_CIRCUIT_COOLDOWN_MS = 10_000;
@@ -35,6 +37,11 @@ interface InFlightEntry {
 interface MemoryEntry {
   value: string;
   expiresAt: number;
+}
+
+function parseNonNegativeInt(raw: string | null): number {
+  const parsed = raw ? Number.parseInt(raw, 10) : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 let circuitOpenUntil = 0;
@@ -87,9 +94,7 @@ export function createCache(config: CacheConfig): CacheClient {
 
   const resolveRedisKey = async (key: string): Promise<{ client: Bun.RedisClient; fullKey: string }> => {
     const client = await getCacheRedis();
-    const rawGen = await client.get(genKey);
-    const parsed = rawGen ? Number.parseInt(rawGen, 10) : 0;
-    const safeGen = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    const safeGen = parseNonNegativeInt(await client.get(genKey));
     return { client, fullKey: `${config.namespace}:g${safeGen}:${key}` };
   };
 
@@ -112,7 +117,7 @@ export function createCache(config: CacheConfig): CacheClient {
       const raw = await client.get(fullKey);
       return raw === null ? undefined : (JSON.parse(raw) as T);
     } catch (error) {
-      logger.warn({ err: error, namespace: config.namespace, key }, 'Cache read failed; falling back to loader');
+      log.warn('Cache read failed; falling back to loader', { err: error, namespace: config.namespace, key });
       return undefined;
     }
   };
@@ -136,7 +141,7 @@ export function createCache(config: CacheConfig): CacheClient {
       const { client, fullKey } = await resolveRedisKey(key);
       await client.set(fullKey, serialized, 'EX', safeTtlSeconds);
     } catch (error) {
-      logger.warn({ err: error, namespace: config.namespace, key }, 'Cache write failed');
+      log.warn('Cache write failed', { err: error, namespace: config.namespace, key });
     }
   };
 
@@ -209,12 +214,10 @@ export function createCache(config: CacheConfig): CacheClient {
       }
       try {
         const client = await getCacheRedis();
-        const rawGen = await client.get(genKey);
-        const parsed = rawGen ? Number.parseInt(rawGen, 10) : 0;
-        const safeGen = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+        const safeGen = parseNonNegativeInt(await client.get(genKey));
         await client.del(...uniqueKeys.map((key) => `${config.namespace}:g${safeGen}:${key}`));
       } catch (error) {
-        logger.warn({ err: error, namespace: config.namespace, keys: uniqueKeys }, 'Cache invalidation failed');
+        log.warn('Cache invalidation failed', { err: error, namespace: config.namespace, keys: uniqueKeys });
       }
     },
 
@@ -232,7 +235,7 @@ export function createCache(config: CacheConfig): CacheClient {
         const client = await getCacheRedis();
         await client.incr(genKey);
       } catch (error) {
-        logger.warn({ err: error, namespace: config.namespace }, 'Cache clear failed');
+        log.warn('Cache clear failed', { err: error, namespace: config.namespace });
       }
     },
   };
@@ -251,11 +254,9 @@ export function createVersionedCache(config: CacheConfig): VersionedCacheClient 
     }
     try {
       const client = await getCacheRedis();
-      const raw = await client.get(versionKey);
-      const parsed = raw ? Number.parseInt(raw, 10) : 0;
-      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      return parseNonNegativeInt(await client.get(versionKey));
     } catch (error) {
-      logger.warn({ err: error, namespace: config.namespace }, 'Failed to read cache namespace version');
+      log.warn('Failed to read cache namespace version', { err: error, namespace: config.namespace });
       return 0;
     }
   };
@@ -275,7 +276,7 @@ export function createVersionedCache(config: CacheConfig): VersionedCacheClient 
         const client = await getCacheRedis();
         await client.incr(versionKey);
       } catch (error) {
-        logger.warn({ err: error, namespace: config.namespace }, 'Failed to bump cache namespace version');
+        log.warn('Failed to bump cache namespace version', { err: error, namespace: config.namespace });
       }
     },
   };

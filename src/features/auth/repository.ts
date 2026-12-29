@@ -38,8 +38,8 @@ export interface AuthRepository {
     ip: string | null;
   }): Promise<RefreshSessionRow>;
   findRefreshSessionByHash(tokenHash: string): Promise<RefreshSessionRow | null>;
-  /** 原子吊销尚未吊销的刷新会话；返回 true 表示当前调用成功抢占轮换权 */
-  revokeRefreshSessionByHash(tokenHash: string, revokedAt: Date): Promise<boolean>;
+  /** 原子吊销尚未吊销的刷新会话（传入 userId 时同时校验归属）；返回 true 表示成功抢占 */
+  revokeRefreshSessionByHash(tokenHash: string, revokedAt: Date, userId?: string): Promise<boolean>;
   revokeAllUserSessions(userId: string, revokedAt: Date): Promise<void>;
   createVerificationToken(input: {
     id: string;
@@ -54,16 +54,29 @@ export interface AuthRepository {
     purpose: VerificationPurpose,
     now: Date,
   ): Promise<VerificationTokenRow | null>;
+  /** 作废指定用户与用途下其余尚未使用的一次性验证凭证 */
+  invalidateUserVerificationTokens(userId: string, purpose: VerificationPurpose, usedAt: Date): Promise<void>;
   deleteVerificationTokenById(id: string): Promise<void>;
   deleteExpiredRecords(now: Date): Promise<{ sessions: number; tokens: number }>;
 }
 
 type AuthDb = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'transaction'>;
 
-function buildUserUpdateSet(
-  patch: UserPatchInput,
-): Omit<Partial<typeof users.$inferInsert>, 'sessionVersion'> & { sessionVersion?: number | SQL } {
-  const updateSet: Omit<Partial<typeof users.$inferInsert>, 'sessionVersion'> & { sessionVersion?: number | SQL } = {
+type UserUpdateSet = Omit<Partial<typeof users.$inferInsert>, 'sessionVersion'> & { sessionVersion?: number | SQL };
+
+async function withUniqueEmailConflict<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (isPgUniqueViolation(error)) {
+      throw new ConflictError('An account with this email already exists');
+    }
+    throw error;
+  }
+}
+
+function buildUserUpdateSet(patch: UserPatchInput): UserUpdateSet {
+  const updateSet: UserUpdateSet = {
     updatedAt: new Date(),
   };
   if (patch.name !== undefined) {
@@ -107,33 +120,23 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
       return rows[0] ?? null;
     },
     async createUser(input) {
-      try {
+      return withUniqueEmailConflict(async () => {
         const [created] = await getDb().insert(users).values(input).returning();
         if (!created) {
           throw new Error('Failed to insert user record');
         }
         return created;
-      } catch (error) {
-        if (isPgUniqueViolation(error)) {
-          throw new ConflictError('An account with this email already exists');
-        }
-        throw error;
-      }
+      });
     },
     async updateUser(id, patch) {
-      try {
+      return withUniqueEmailConflict(async () => {
         const [updated] = await getDb()
           .update(users)
           .set(buildUserUpdateSet(patch))
           .where(eq(users.id, id))
           .returning();
         return updated ?? null;
-      } catch (error) {
-        if (isPgUniqueViolation(error)) {
-          throw new ConflictError('An account with this email already exists');
-        }
-        throw error;
-      }
+      });
     },
     async deleteUser(id) {
       const deleted = await getDb().delete(users).where(eq(users.id, id)).returning({ id: users.id });
@@ -154,11 +157,15 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
         .limit(1);
       return rows[0] ?? null;
     },
-    async revokeRefreshSessionByHash(tokenHash, revokedAt) {
+    async revokeRefreshSessionByHash(tokenHash, revokedAt, userId) {
+      const conditions = [eq(refreshSessions.tokenHash, tokenHash), isNull(refreshSessions.revokedAt)];
+      if (userId !== undefined) {
+        conditions.push(eq(refreshSessions.userId, userId));
+      }
       const revoked = await getDb()
         .update(refreshSessions)
         .set({ revokedAt })
-        .where(and(eq(refreshSessions.tokenHash, tokenHash), isNull(refreshSessions.revokedAt)))
+        .where(and(...conditions))
         .returning({ id: refreshSessions.id });
       return revoked.length > 0;
     },
@@ -189,6 +196,18 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
         )
         .returning();
       return consumed ?? null;
+    },
+    async invalidateUserVerificationTokens(userId, purpose, usedAt) {
+      await getDb()
+        .update(verificationTokens)
+        .set({ usedAt })
+        .where(
+          and(
+            eq(verificationTokens.userId, userId),
+            eq(verificationTokens.purpose, purpose),
+            isNull(verificationTokens.usedAt),
+          ),
+        );
     },
     async deleteVerificationTokenById(id) {
       await getDb().delete(verificationTokens).where(eq(verificationTokens.id, id));
