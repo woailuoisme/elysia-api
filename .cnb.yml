@@ -20,8 +20,8 @@ $:
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
               --provenance=false \
-              --cache-from "type=registry,ref=${REGISTRY}:latest" \
-              --cache-to type=inline \
+              --cache-from "type=registry,ref=${REGISTRY}:buildcache" \
+              --cache-to "type=registry,ref=${REGISTRY}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true" \
               "$@" \
               --push .
 
@@ -32,15 +32,7 @@ $:
         - name: Create CNB Release
           if: 'case "${CNB_BRANCH##*/}" in *-*) exit 1 ;; esac'
           type: git:release
-          options: &release-options
+          options:
             title: 'Release ${CNB_BRANCH}'
             descriptionFromFile: CHANGELOG.md
             latest: true
-
-        - name: Create CNB Prerelease
-          if: 'case "${CNB_BRANCH##*/}" in *-*) exit 0 ;; *) exit 1 ;; esac'
-          type: git:release
-          options:
-            <<: *release-options
-            preRelease: true
-            latest: false
