@@ -51,6 +51,15 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/Invalid environment configuration/u);
   });
 
+  it('allows AOT build capture under NODE_ENV=production without baking secrets while keeping prod defaults', () => {
+    const parsed = loadEnv({ NODE_ENV: 'production' }, { inAot: true });
+    expect(parsed.NODE_ENV).toBe('production');
+    expect(parsed.OPENAPI_DOCS_ENABLED).toBe(false);
+    expect(parsed.MAIL_DRIVER).toBe('resend');
+    expect(parsed.CORS_ORIGINS).toBe('');
+    expect(parsed.DB_URL).toContain('postgres://');
+  });
+
   it('fails in production when JWT_ACCESS_SECRET is shorter than 32 chars', () => {
     expect(() =>
       loadEnv({

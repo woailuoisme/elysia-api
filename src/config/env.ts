@@ -1,3 +1,4 @@
+import { inAotBuild } from 'elysia';
 import { type Static, Type } from 'typebox';
 import { Value } from 'typebox/value';
 
@@ -89,9 +90,19 @@ function parseIntEnv(raw: string | undefined, fallback: number, name: string): n
   return parsed;
 }
 
-export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
+export interface LoadEnvOptions {
+  inAot?: boolean;
+}
+
+export function loadEnv(
+  source: Record<string, string | undefined> = process.env,
+  options: LoadEnvOptions = {},
+): AppEnv {
   const nodeEnvRaw = source.NODE_ENV?.trim() || 'development';
   const prod = nodeEnvRaw === 'production';
+  // Docker 构建阶段（NODE_ENV=production）执行 AOT 路由捕获时不注入真实密钥；
+  // 仅在缺失时填入无害占位值，运行期 inAot() 为 false 仍强制校验真实密钥。
+  const useAotPlaceholders = prod && Boolean(options.inAot);
 
   const candidate: Record<string, unknown> = {
     NODE_ENV: nodeEnvRaw,
@@ -101,11 +112,25 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     APP_URL: source.APP_URL?.trim() || 'http://localhost:3131',
     CORS_ORIGINS: source.CORS_ORIGINS?.trim() ?? (prod ? '' : '*'),
     TRUST_PROXY: parseBoolean(source.TRUST_PROXY, false),
-    DB_URL: source.DB_URL?.trim() ?? (prod ? '' : 'postgres://postgres:postgres@127.0.0.1:5432/elysia_api'),
+    DB_URL:
+      source.DB_URL?.trim() ??
+      (useAotPlaceholders
+        ? 'postgres://aot:aot@127.0.0.1:5432/aot'
+        : prod
+          ? ''
+          : 'postgres://postgres:postgres@127.0.0.1:5432/elysia_api'),
     DB_POOL_MAX: parseIntEnv(source.DB_POOL_MAX, 10, 'DB_POOL_MAX'),
     AUTO_MIGRATE: parseBoolean(source.AUTO_MIGRATE, false),
-    REDIS_URL: source.REDIS_URL?.trim() ?? (prod ? '' : 'redis://127.0.0.1:6379'),
-    JWT_ACCESS_SECRET: source.JWT_ACCESS_SECRET?.trim() ?? (prod ? '' : 'dev-only-jwt-secret-change-me-32chars'),
+    REDIS_URL:
+      source.REDIS_URL?.trim() ??
+      (useAotPlaceholders ? 'redis://127.0.0.1:6379' : prod ? '' : 'redis://127.0.0.1:6379'),
+    JWT_ACCESS_SECRET:
+      source.JWT_ACCESS_SECRET?.trim() ??
+      (useAotPlaceholders
+        ? 'aot-build-placeholder-secret-32chars!'
+        : prod
+          ? ''
+          : 'dev-only-jwt-secret-change-me-32chars'),
     JWT_ACCESS_TTL: source.JWT_ACCESS_TTL?.trim() || '15m',
     REFRESH_TOKEN_TTL_DAYS: parseIntEnv(source.REFRESH_TOKEN_TTL_DAYS, 30, 'REFRESH_TOKEN_TTL_DAYS'),
     JWT_ISSUER: source.JWT_ISSUER?.trim() || 'elysia-api',
@@ -169,6 +194,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   return candidate;
 }
 
-export const env: AppEnv = loadEnv();
+export const env: AppEnv = loadEnv(process.env, { inAot: inAotBuild() });
 export const isProduction = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
