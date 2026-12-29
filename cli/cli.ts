@@ -1,52 +1,37 @@
 #!/usr/bin/env bun
 import * as prompts from '@clack/prompts';
 import { defineCommand, runMain } from 'citty';
-import { closeDatabase, getDb } from '@/db';
-import { runMigrations } from '@/db/migrate';
-import type { UserRole } from '@/db/schema/users';
-import { createDrizzleAuthRepository } from '@/features/auth/repository';
-import { generateUuidV7 } from '@/lib/crypto';
-import { hashPassword } from '@/lib/password';
+import { parseAdminRole, validateAdminEmail, validateAdminName, validateAdminPassword } from '@/lib/admin-account';
+import {
+  ADMIN_CREATE_ARGS,
+  MIGRATE_ARGS,
+  SEED_ARGS,
+  executeAdminCreate,
+  executeMigrate,
+  executeSeed,
+  parseSeedCount,
+} from '@/lib/cli-commands';
 import { loadDotenvFile } from '../database/env';
 import { version as APP_VERSION } from '../package.json';
 import { crudScaffold } from './scaffold';
-import { runSeed, runSeedReset } from './seed';
+import { runSeedReset } from './seed';
 
 loadDotenvFile();
 
-function parseCount(raw: string | undefined): number {
-  if (!raw || raw.trim() === '') {
-    return 0;
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0 || value > 100_000) {
-    throw new Error('--count must be an integer between 0 and 100000');
-  }
-  return value;
-}
-
 const migrateCommand = defineCommand({
   meta: { name: 'migrate', description: 'Apply pending Drizzle database migrations' },
-  args: {
-    folder: { type: 'string', description: 'Migrations folder path', default: './database/migrations' },
-  },
+  args: MIGRATE_ARGS,
   async run({ args }) {
-    try {
-      await runMigrations(args.folder);
-      prompts.log.success(`Migrations applied from ${args.folder}`);
-    } finally {
-      await closeDatabase();
-    }
+    await executeMigrate(args.folder);
+    prompts.log.success(`Migrations applied from ${args.folder}`);
   },
 });
 
 const seedCommand = defineCommand({
   meta: { name: 'seed', description: 'Seed superadmin and optional fake users via drizzle-seed' },
-  args: {
-    count: { type: 'string', description: 'Number of fake regular users to generate (default: 0)', default: '0' },
-  },
+  args: SEED_ARGS,
   async run({ args }) {
-    const result = await runSeed(parseCount(args.count));
+    const result = await executeSeed(args.count);
     prompts.log.success(`Seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
   },
 });
@@ -61,7 +46,7 @@ const seedResetCommand = defineCommand({
     if (process.env.NODE_ENV === 'production' && !args.yes) {
       throw new Error('Refusing to run db seed:reset in production without --yes');
     }
-    const result = await runSeedReset(parseCount(args.count));
+    const result = await runSeedReset(parseSeedCount(args.count));
     prompts.log.success(`Reset & seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
   },
 });
@@ -77,21 +62,12 @@ const dbCommand = defineCommand({
 
 const createAdminCommand = defineCommand({
   meta: { name: 'create', description: 'Create an admin or superadmin account' },
-  args: {
-    email: { type: 'string', description: 'Admin email address' },
-    name: { type: 'string', description: 'Display name' },
-    password: { type: 'string', description: 'Password (min 8 chars)' },
-    role: { type: 'string', description: 'Role: admin | superadmin', default: 'admin' },
-  },
+  args: ADMIN_CREATE_ARGS,
   async run({ args }) {
     let email = args.email?.trim().toLowerCase();
     let name = args.name?.trim();
     let password = args.password;
-    const roleRaw = args.role?.trim() || 'admin';
-    if (roleRaw !== 'admin' && roleRaw !== 'superadmin') {
-      throw new Error(`Invalid --role "${roleRaw}". Expected "admin" or "superadmin".`);
-    }
-    const role: UserRole = roleRaw;
+    const role = parseAdminRole(args.role);
 
     if (!email || !name || !password) {
       prompts.intro('Create administrator account');
@@ -99,30 +75,30 @@ const createAdminCommand = defineCommand({
         const input = await prompts.text({
           message: 'Email address',
           placeholder: 'admin@example.com',
-          validate: (value) => (!value?.includes('@') ? 'Enter a valid email address' : undefined),
+          validate: validateAdminEmail,
         });
         if (prompts.isCancel(input)) {
           prompts.cancel('Operation cancelled');
           return;
         }
-        email = input.trim().toLowerCase();
+        email = input;
       }
       if (!name) {
         const input = await prompts.text({
           message: 'Display name',
           placeholder: 'Administrator',
-          validate: (value) => (!value?.trim() ? 'Display name is required' : undefined),
+          validate: validateAdminName,
         });
         if (prompts.isCancel(input)) {
           prompts.cancel('Operation cancelled');
           return;
         }
-        name = input.trim();
+        name = input;
       }
       if (!password) {
         const input = await prompts.password({
           message: 'Password (min 8 characters)',
-          validate: (value) => (!value || value.length < 8 ? 'Minimum 8 characters required' : undefined),
+          validate: validateAdminPassword,
         });
         if (prompts.isCancel(input)) {
           prompts.cancel('Operation cancelled');
@@ -132,32 +108,13 @@ const createAdminCommand = defineCommand({
       }
     }
 
-    const repo = createDrizzleAuthRepository(getDb);
-    try {
-      const existing = await repo.findUserByEmail(email);
-      if (existing) {
-        prompts.log.error(`User already exists: ${email}`);
-        process.exitCode = 1;
-        return;
-      }
-      const now = new Date();
-      await repo.createUser({
-        id: generateUuidV7(),
-        email,
-        passwordHash: await hashPassword(password),
-        name,
-        bio: null,
-        role,
-        status: 'active',
-        emailVerifiedAt: now,
-        sessionVersion: 1,
-        createdAt: now,
-        updatedAt: now,
-      });
-      prompts.log.success(`Created ${role} account: ${email}`);
-    } finally {
-      await closeDatabase();
+    const result = await executeAdminCreate({ email, name, password, role });
+    if (!result.created) {
+      prompts.log.error(`User already exists: ${result.email}`);
+      process.exitCode = 1;
+      return;
     }
+    prompts.log.success(`Created ${result.role} account: ${result.email}`);
   },
 });
 

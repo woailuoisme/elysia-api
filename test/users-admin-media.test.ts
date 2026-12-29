@@ -70,7 +70,6 @@ async function setupSeededApp() {
   });
   const app = createApp({
     rateLimitEnabled: false,
-    cronEnabled: false,
   });
   await app.modules;
 

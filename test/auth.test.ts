@@ -37,7 +37,6 @@ describe('auth lifecycle', () => {
     });
     const app = createApp({
       rateLimitEnabled: false,
-      cronEnabled: false,
     });
     await app.modules;
 
@@ -208,7 +207,6 @@ describe('auth lifecycle', () => {
     });
     const app = createApp({
       rateLimitEnabled: false,
-      cronEnabled: false,
     });
     await app.modules;
 

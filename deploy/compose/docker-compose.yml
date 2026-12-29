@@ -1,29 +1,37 @@
+x-app: &app
+  image: docker.cnb.cool/ailuoga/elysia-api:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  env_file:
+    - ../../.env.production
+  logging:
+    driver: json-file
+    options:
+      max-size: '20m'
+      max-file: '3'
+
 services:
   api:
-    image: docker.cnb.cool/ailuoga/elysia-api:${IMAGE_TAG:-latest}
+    <<: *app
     container_name: elysia-api
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    env_file:
-      - ../../.env.production
     ports:
-      - '127.0.0.1:${APP_PORT:-3151}:${CONTAINER_PORT:-3151}'
+      - '127.0.0.1:3151:3151'
     deploy:
       resources:
         limits:
           cpus: '2'
           memory: 512M
-    logging:
-      driver: json-file
-      options:
-        max-size: '20m'
-        max-file: '3'
+
+  worker:
+    <<: *app
+    container_name: elysia-api-worker
+    command: ['worker']
 
 networks:
   default:

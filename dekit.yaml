@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://dekit.run/schemas/dekit.json
+tasks:
+  dev/api:
+    cmd: [bun, --watch, src/index.ts, serve]
+    autostart: true
+  dev/worker:
+    cmd: [bun, --watch, src/index.ts, worker]
+    autostart: true
+
+  prod/api:
+    cmd: [./dist/server, serve]
+  prod/worker:
+    cmd: [./dist/server, worker]

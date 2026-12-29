@@ -88,7 +88,9 @@ export async function getAuthzEnforcer(): Promise<Enforcer> {
   return enforcerPromise;
 }
 
-export function isAdminRole(role: UserRole): boolean {
+export type AdminRole = Extract<UserRole, 'admin' | 'superadmin'>;
+
+export function isAdminRole(role: string): role is AdminRole {
   return role === 'admin' || role === 'superadmin';
 }
 

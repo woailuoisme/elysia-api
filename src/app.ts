@@ -7,13 +7,12 @@ import { auth } from '@/features/auth';
 import { media } from '@/features/media';
 import { users } from '@/features/users';
 import { type IdempotencyStore } from '@/lib/idempotency';
-import { drainBackgroundEmails } from '@/lib/mailer';
+import { closeQueues } from '@/lib/queue';
 import { type RateLimitStore } from '@/lib/rate-limit';
 import { closeRedis, pingRedis } from '@/lib/redis';
 import { createTelemetryPlugin } from '@/lib/telemetry';
 import { createBodyLimitPlugin } from '@/plugins/body-limit';
 import { createCorsPlugin } from '@/plugins/cors';
-import { createCronPlugin } from '@/plugins/cron';
 import { errorHandlerPlugin } from '@/plugins/error-handler';
 import { type HealthPluginDeps, createHealthPlugin } from '@/plugins/health';
 import { createIdempotencyPlugin } from '@/plugins/idempotency';
@@ -21,7 +20,6 @@ import { createOpenApiPlugin } from '@/plugins/openapi';
 import { createRateLimitPlugin } from '@/plugins/rate-limit';
 import { requestIdPlugin } from '@/plugins/request-id';
 import { createServerTimingPlugin } from '@/plugins/server-timing';
-import { getServices } from '@/services';
 
 // Elysia v2 不内置 MIME 嗅探器，必须在路由处理文件上传前显式注册
 setFileTypeDetector(fileTypeFromBlob);
@@ -33,7 +31,6 @@ export interface AppDeps {
   rateLimitMax?: number;
   rateLimitAuthMax?: number;
   idempotencyStore?: IdempotencyStore;
-  cronEnabled?: boolean;
 }
 
 export function createApp(deps: AppDeps = {}) {
@@ -70,20 +67,13 @@ export function createApp(deps: AppDeps = {}) {
       }),
     )
     .use(createOpenApiPlugin())
-    .use(createCronPlugin({ enabled: deps.cronEnabled, authRepo: getServices().authRepo }))
     .use(createHealthPlugin(healthDeps))
     .use(auth)
     .use(users)
     .use(admin)
     .use(media)
-    .onStop(async (instance) => {
-      const cronJobs = (instance as { store?: { cron?: Record<string, { stop?: () => void }> } }).store?.cron;
-      if (cronJobs) {
-        for (const job of Object.values(cronJobs)) {
-          job?.stop?.();
-        }
-      }
-      await drainBackgroundEmails(5000);
+    .onStop(async () => {
+      await closeQueues();
       closeRedis();
       await closeDatabase();
     });

@@ -1,7 +1,7 @@
-import { escape as escapeHtml, withTimeout } from 'es-toolkit';
+import { escape as escapeHtml } from 'es-toolkit';
 import { type Transporter, createTransport } from 'nodemailer';
 import { Resend } from 'resend';
-import { env, isTest } from '@/config/env';
+import { env } from '@/config/env';
 import { getAppLogger } from '@/lib/logger';
 
 const log = getAppLogger('mailer');
@@ -105,63 +105,6 @@ export function createMailer(): Mailer {
     apiKey: env.RESEND_API_KEY,
     from: env.MAIL_FROM,
   });
-}
-
-const pendingEmails = new Set<Promise<void>>();
-
-export interface DispatchEmailOptions {
-  sync?: boolean;
-  onFailure?: (error: unknown) => Promise<void> | void;
-}
-
-/** 优雅停机时等待在途后台邮件任务完成（带超时保护） */
-export async function drainBackgroundEmails(timeoutMs = 5000): Promise<void> {
-  if (pendingEmails.size === 0) {
-    return;
-  }
-  await withTimeout(() => Promise.allSettled(pendingEmails), timeoutMs).catch(() => undefined);
-}
-
-/**
- * 异步投递邮件：测试环境直接 await 便于断言；运行期登记到 pendingEmails 以便优雅停机排空。
- * 提供 onFailure 回调用于发送失败时执行补偿（例如删除未成功发出的 OTP/令牌记录）。
- */
-export async function dispatchEmail(
-  mailer: Mailer,
-  message: MailMessage,
-  options?: DispatchEmailOptions,
-): Promise<void> {
-  const runSync = options?.sync ?? isTest;
-  if (runSync) {
-    try {
-      await mailer.send(message);
-    } catch (error) {
-      await options?.onFailure?.(error);
-      throw error;
-    }
-    return;
-  }
-
-  const task = mailer
-    .send(message)
-    .then(() => undefined)
-    .catch(async (error: unknown) => {
-      log.error('Background email dispatch failed', {
-        err: error,
-        to: maskEmail(message.to),
-        subject: message.subject,
-      });
-      try {
-        await options?.onFailure?.(error);
-      } catch (cleanupError) {
-        log.warn('Email failure compensation callback failed', { err: cleanupError, to: maskEmail(message.to) });
-      }
-    })
-    .finally(() => {
-      pendingEmails.delete(task);
-    });
-
-  pendingEmails.add(task);
 }
 
 function buildTokenOtpEmail(params: {

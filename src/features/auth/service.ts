@@ -8,10 +8,22 @@ import type { UserRow } from '@/db/schema/users';
 import { isAdminRole } from '@/lib/authz';
 import { generateUuidV7, sha256Hex } from '@/lib/crypto';
 import { ConflictError, ForbiddenError, InvalidTokenError, NotFoundError, UnauthorizedError } from '@/lib/errors';
-import { buildPasswordResetEmail, buildVerificationEmail, dispatchEmail } from '@/lib/mailer';
+import { buildPasswordResetEmail, buildVerificationEmail } from '@/lib/mailer';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { getServices } from '@/services';
 import * as AuthModel from './model';
+import type { AuthRepository } from './repository';
+
+export async function cleanupVerificationTokens(
+  tokenRecordIds: readonly string[],
+  authRepo: Pick<AuthRepository, 'deleteVerificationTokenById'> = getServices().authRepo,
+): Promise<number> {
+  if (tokenRecordIds.length === 0) {
+    return 0;
+  }
+  const results = await Promise.allSettled(tokenRecordIds.map((id) => authRepo.deleteVerificationTokenById(id)));
+  return results.filter((item) => item.status === 'rejected').length;
+}
 
 export type AccessTokenSigner = (payload: {
   sub: string;
@@ -82,9 +94,9 @@ async function issueTokens(
   };
 }
 
-/** 创建链接 Token 与 6 位 OTP 双凭证，并通过后台邮件队列发送（失败时执行补偿删除） */
+/** 创建链接 Token 与 6 位 OTP 双凭证，通过 services.dispatchEmail 派发（失败时补偿清理） */
 async function sendDualVerification(user: UserRow, purpose: VerificationPurpose, ttlSeconds: number): Promise<void> {
-  const { authRepo, mailer } = getServices();
+  const { authRepo, dispatchEmail } = getServices();
   const now = new Date();
   const rawToken = generateOpaqueToken();
   const otp = generateOtpCode();
@@ -112,14 +124,13 @@ async function sendDualVerification(user: UserRow, purpose: VerificationPurpose,
       ? buildVerificationEmail({ to: user.email, name: user.name, token: rawToken, otp })
       : buildPasswordResetEmail({ to: user.email, name: user.name, token: rawToken, otp });
 
-  await dispatchEmail(mailer, message, {
-    onFailure: async () => {
-      await Promise.allSettled([
-        authRepo.deleteVerificationTokenById(tokenRecordId),
-        authRepo.deleteVerificationTokenById(otpRecordId),
-      ]);
-    },
-  });
+  const tokenRecordIds = [tokenRecordId, otpRecordId];
+  try {
+    await dispatchEmail(message, { tokenRecordIds });
+  } catch (error) {
+    await cleanupVerificationTokens(tokenRecordIds, authRepo);
+    throw error;
+  }
 }
 
 export async function getSessionUser(userId: string): Promise<AuthModel.PublicUser> {

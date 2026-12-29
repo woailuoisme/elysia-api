@@ -9,7 +9,7 @@ const result = await Bun.build({
     identifiers: false,
   },
   sourcemap: 'none',
-  plugins: [aot('./src/index.ts', { target: 'bun' })],
+  plugins: [aot('./src/app.ts', { target: 'bun' })],
   compile: {
     outfile: './dist/server',
     aot: true,

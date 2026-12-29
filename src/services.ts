@@ -1,15 +1,20 @@
+import { isTest } from '@/config/env';
 import { getDb } from '@/db';
 import { type AdminUsersLister, createDrizzleAdminUsersLister } from '@/features/admin/repository';
 import { type AuthRepository, createDrizzleAuthRepository } from '@/features/auth/repository';
 import { type MediaRepository, createDrizzleMediaRepository } from '@/features/media/repository';
-import { type Mailer, createMailer } from '@/lib/mailer';
+import { type MailMessage, type Mailer, createMailer } from '@/lib/mailer';
+import { type EnqueueEmailOptions, enqueueEmail } from '@/lib/queue';
 import { type StorageService, createStorageService } from '@/lib/storage';
+
+export type EmailDispatcher = (message: MailMessage, options?: EnqueueEmailOptions) => Promise<void>;
 
 export interface AppServices {
   authRepo: AuthRepository;
   adminUsersLister: AdminUsersLister;
   mediaRepo: MediaRepository;
   mailer: Mailer;
+  dispatchEmail: EmailDispatcher;
   storage: StorageService;
 }
 
@@ -22,6 +27,13 @@ function getDefaults(): AppServices {
     adminUsersLister: createDrizzleAdminUsersLister(getDb),
     mediaRepo: createDrizzleMediaRepository(getDb),
     mailer: createMailer(),
+    dispatchEmail: async (message, options) => {
+      if (isTest) {
+        await getServices().mailer.send(message);
+        return;
+      }
+      await enqueueEmail(message, options);
+    },
     storage: createStorageService(),
   };
   return cachedDefaults;
@@ -34,6 +46,7 @@ export function getServices(): AppServices {
     adminUsersLister: overrides.adminUsersLister ?? defaults.adminUsersLister,
     mediaRepo: overrides.mediaRepo ?? defaults.mediaRepo,
     mailer: overrides.mailer ?? defaults.mailer,
+    dispatchEmail: overrides.dispatchEmail ?? defaults.dispatchEmail,
     storage: overrides.storage ?? defaults.storage,
   };
 }

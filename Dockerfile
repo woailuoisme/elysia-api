@@ -9,6 +9,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 
 COPY tsconfig.json build.ts ./
 COPY src ./src
+COPY database/seeders ./database/seeders
 ENV NODE_ENV=production
 RUN bun run build
 

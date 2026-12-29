@@ -14,13 +14,16 @@ kill-port port=env("PORT", "3151"):
 # === 核心服务 ===
 
 dev:
-    bun run dev
+    dekit runner start && dekit stop 'prod/*' && dekit start 'dev/*' && dekit attach
 
 build:
     bun run build
 
 start:
-    bun run start
+    dekit runner start && dekit stop 'dev/*' && dekit start 'prod/*' && dekit attach
+
+stop:
+    dekit down
 
 # === 代码质量与测试 ===
 
