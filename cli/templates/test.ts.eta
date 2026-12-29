@@ -1,0 +1,9 @@
+import { describe, expect, it } from 'bun:test';
+import * as <%= it.pluralPascal %>Model from '@/features/<%= it.pluralKebab %>/model';
+
+describe('<%= it.pluralKebab %> scaffold smoke', () => {
+  it('exports generated Elysia v2 model contracts', () => {
+    expect(<%= it.pluralPascal %>Model.Post.Body).toBeDefined();
+    expect(<%= it.pluralPascal %>Model.ListGet.Response).toBeDefined();
+  });
+});

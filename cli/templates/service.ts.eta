@@ -1,0 +1,76 @@
+import { count, desc, eq } from 'drizzle-orm';
+import type { Database } from '@/db';
+import { type <%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
+import { generateUuidV7 } from '@/lib/crypto';
+import { NotFoundError } from '@/lib/errors';
+import { type PaginatedResponse, buildPaginatedResponse, normalizePagination } from '@/lib/pagination';
+import * as <%= it.pluralPascal %>Model from './model';
+
+export class <%= it.pluralPascal %>Service {
+  private readonly getDb: () => Database;
+
+  constructor(getDb: () => Database) {
+    this.getDb = getDb;
+  }
+
+  async list(input?: { page?: number; pageSize?: number }): Promise<PaginatedResponse<<%= it.pluralPascal %>Model.<%= it.singularPascal %>>> {
+    const { page, pageSize, limit, offset } = normalizePagination(input);
+    const db = this.getDb();
+    const [totalRow] = await db.select({ total: count() }).from(<%= it.tableExport %>);
+    const rows: <%= it.modelName %>[] = await db
+      .select()
+      .from(<%= it.tableExport %>)
+      .orderBy(desc(<%= it.tableExport %>.createdAt))
+      .limit(limit)
+      .offset(offset);
+    return buildPaginatedResponse(rows.map(<%= it.pluralPascal %>Model.to<%= it.singularPascal %>), page, pageSize, totalRow?.total ?? 0);
+  }
+
+  async getById(id: string): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+    const rows = await this.getDb().select().from(<%= it.tableExport %>).where(eq(<%= it.tableExport %>.id, id)).limit(1);
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundError('<%= it.singularPascal %> not found');
+    }
+    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(row);
+  }
+
+  async create(input: <%= it.pluralPascal %>Model.Post['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+    const now = new Date();
+    const [created] = await this.getDb()
+      .insert(<%= it.tableExport %>)
+      .values({
+        id: generateUuidV7(),
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+      } as typeof <%= it.tableExport %>.$inferInsert)
+      .returning();
+    if (!created) {
+      throw new Error('Failed to create <%= it.singularCamel %>');
+    }
+    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(created);
+  }
+
+  async update(id: string, input: <%= it.pluralPascal %>Model.ByIdPatch['Body']): Promise<<%= it.pluralPascal %>Model.<%= it.singularPascal %>> {
+    const [updated] = await this.getDb()
+      .update(<%= it.tableExport %>)
+      .set({ ...input, updatedAt: new Date() } as Partial<typeof <%= it.tableExport %>.$inferInsert>)
+      .where(eq(<%= it.tableExport %>.id, id))
+      .returning();
+    if (!updated) {
+      throw new NotFoundError('<%= it.singularPascal %> not found');
+    }
+    return <%= it.pluralPascal %>Model.to<%= it.singularPascal %>(updated);
+  }
+
+  async remove(id: string): Promise<void> {
+    const deleted = await this.getDb()
+      .delete(<%= it.tableExport %>)
+      .where(eq(<%= it.tableExport %>.id, id))
+      .returning({ id: <%= it.tableExport %>.id });
+    if (deleted.length === 0) {
+      throw new NotFoundError('<%= it.singularPascal %> not found');
+    }
+  }
+}

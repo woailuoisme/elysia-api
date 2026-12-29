@@ -1,0 +1,42 @@
+# Lefthook configuration
+# https://github.com/evilmartians/lefthook
+
+pre-commit:
+  commands:
+    lint:
+      glob: '*.{ts,tsx,mts,cts,js,mjs,cjs}'
+      run: bun x oxlint --type-aware --fix {staged_files} && bun x oxfmt {staged_files}
+      stage_fixed: true
+
+    fmt:
+      glob: '*.{json,jsonc}'
+      run: bun x oxfmt --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+
+    markdown:
+      glob: '*.md'
+      run: bun x rumdl check {staged_files}
+
+    type-check:
+      glob: '*.{ts,tsx}'
+      run: bun run typecheck
+
+commit-msg:
+  commands:
+    conventional:
+      run: |
+        msg=$(grep -v '^#' "{1}" | sed '/^[[:space:]]*$/d' | head -n1)
+        case "$msg" in
+          "Merge "*|"Revert "*|"fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+        esac
+        printf '%s\n' "$msg" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?!?: .+' || {
+          echo "Invalid commit message: $msg"
+          echo "Expected Conventional Commits: <type>(<scope>): <subject>"
+          echo "Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert"
+          exit 1
+        }
+
+pre-push:
+  commands:
+    test:
+      run: bun run test

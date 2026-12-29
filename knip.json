@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/lib/authz/index.ts", "src/lib/excel/index.ts"],
+  "project": ["src/**/*.{ts,tsx}", "cli/**/*.ts", "database/**/*.ts", "test/**/*.ts"],
+  "ignoreDependencies": ["pino-pretty"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": {
+    "src/app.ts": ["types"],
+    "src/constants.ts": ["types"],
+    "src/features/**/model.ts": ["types"]
+  }
+}

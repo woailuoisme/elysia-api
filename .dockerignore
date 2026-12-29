@@ -1,0 +1,19 @@
+# Allowlist build context: include only inputs copied by Dockerfile
+*
+
+!/package.json
+!/bun.lock
+!/tsconfig.json
+!/build.ts
+!/src
+!/src/**
+!/database
+/database/*
+!/database/migrations
+!/database/migrations/**
+
+# Strip stray secrets, logs, and OS junk inside allowed directories
+**/.env
+**/.env.*
+**/*.log
+**/.DS_Store

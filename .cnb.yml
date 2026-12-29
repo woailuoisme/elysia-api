@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://docs.cnb.cool/conf-schema-zh.json
+$:
+  tag_push:
+    - name: release
+      services:
+        - docker
+      stages:
+        - name: Build and push image
+          script: |
+            set -eu
+            REGISTRY="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            VERSION="${CNB_BRANCH##*/}"
+
+            set -- -t "${REGISTRY}:${VERSION}"
+            case "$VERSION" in
+              *-*) ;;
+              *) set -- "$@" -t "${REGISTRY}:latest" ;;
+            esac
+
+            docker buildx build \
+              --platform linux/amd64,linux/arm64 \
+              --provenance=false \
+              --cache-from "type=registry,ref=${REGISTRY}:latest" \
+              --cache-to type=inline \
+              "$@" \
+              --push .
+
+        - name: Generate CHANGELOG
+          image: orhunp/git-cliff:latest
+          script: git-cliff --latest --strip header --output CHANGELOG.md
+
+        - name: Create CNB Release
+          if: 'case "${CNB_BRANCH##*/}" in *-*) exit 1 ;; esac'
+          type: git:release
+          options: &release-options
+            title: 'Release ${CNB_BRANCH}'
+            descriptionFromFile: CHANGELOG.md
+            latest: true
+
+        - name: Create CNB Prerelease
+          if: 'case "${CNB_BRANCH##*/}" in *-*) exit 0 ;; *) exit 1 ;; esac'
+          type: git:release
+          options:
+            <<: *release-options
+            preRelease: true
+            latest: false

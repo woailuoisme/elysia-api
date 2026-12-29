@@ -1,0 +1,76 @@
+import { t, type UnwrapModels, type UnwrapSchema } from 'elysia';
+import type { <%= it.modelName %> } from '@/db/schema/<%= it.pluralKebab %>';
+import { createPaginatedResponseSchema, PaginationQuerySchema } from '@/lib/pagination';
+
+export const <%= it.singularPascal %>Schema = t.Object({
+  id: t.String(),
+<% for (const field of it.fields) { %>
+  <%= field.name %>: <%= field.typeboxResource %>,
+<% } %>
+  createdAt: t.String({ format: 'date-time' }),
+  updatedAt: t.String({ format: 'date-time' }),
+});
+export type <%= it.singularPascal %> = UnwrapSchema<typeof <%= it.singularPascal %>Schema>;
+
+export function to<%= it.singularPascal %>(row: <%= it.modelName %>): <%= it.singularPascal %> {
+  return {
+    id: row.id,
+<% for (const field of it.fields) { %>
+<% if (field.kind === 'timestamp') { %>
+    <%= field.name %>: row.<%= field.name %> instanceof Date ? row.<%= field.name %>.toISOString() : row.<%= field.name %>,
+<% } else { %>
+    <%= field.name %>: row.<%= field.name %>,
+<% } %>
+<% } %>
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+const <%= it.singularPascal %>IdParams = t.Object({
+  id: t.String({ format: 'uuid' }),
+});
+
+export const ListGet = {
+  Query: PaginationQuerySchema,
+  Response: createPaginatedResponseSchema(<%= it.singularPascal %>Schema),
+};
+export type ListGet = UnwrapModels<typeof ListGet>;
+
+export const ByIdGet = {
+  Params: <%= it.singularPascal %>IdParams,
+  Response: <%= it.singularPascal %>Schema,
+};
+export type ByIdGet = UnwrapModels<typeof ByIdGet>;
+
+export const Post = {
+  Body: t.Object(
+    {
+<% for (const field of it.fields) { %>
+      <%= field.name %>: <%= field.typeboxCreate %>,
+<% } %>
+    },
+    { additionalProperties: false },
+  ),
+  Response: <%= it.singularPascal %>Schema,
+};
+export type Post = UnwrapModels<typeof Post>;
+
+export const ByIdPatch = {
+  Params: <%= it.singularPascal %>IdParams,
+  Body: t.Object(
+    {
+<% for (const field of it.fields) { %>
+      <%= field.name %>: <%= field.typeboxUpdate %>,
+<% } %>
+    },
+    { additionalProperties: false },
+  ),
+  Response: <%= it.singularPascal %>Schema,
+};
+export type ByIdPatch = UnwrapModels<typeof ByIdPatch>;
+
+export const ByIdDelete = {
+  Params: <%= it.singularPascal %>IdParams,
+};
+export type ByIdDelete = UnwrapModels<typeof ByIdDelete>;

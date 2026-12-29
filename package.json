@@ -1,15 +1,63 @@
 {
   "name": "elysia-api",
   "version": "1.0.50",
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "bun run --watch src/index.ts"
+    "dev": "bun run --watch src/index.ts",
+    "build": "bun run build.ts",
+    "start": "./dist/server",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --type-aware",
+    "lint:fix": "oxlint --type-aware --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "knip": "knip",
+    "test": "bun test",
+    "test:watch": "bun test --watch",
+    "test:coverage": "bun test --coverage",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun run cli/cli.ts db migrate",
+    "db:studio": "drizzle-kit studio",
+    "cli": "bun run cli/cli.ts",
+    "check": "bun run fmt:check && bun run lint && bun run typecheck && bun run test"
   },
   "dependencies": {
-    "elysia": "latest"
+    "@elysia/cors": "2.0.0-rc.1",
+    "@elysia/cron": "2.0.0-rc.0",
+    "@elysia/jwt": "2.0.0-rc.0",
+    "@elysia/openapi": "2.0.0-rc.2",
+    "@elysia/opentelemetry": "2.0.0-rc.0",
+    "@elysia/server-timing": "2.0.0-rc.0",
+    "casbin": "^5.51.1",
+    "drizzle-orm": "1.0.0-rc.6",
+    "elysia": "2.0.0-rc.13",
+    "es-toolkit": "^1.54.0",
+    "file-type": "^22.4.0",
+    "nodemailer": "^11.4.1",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "read-excel-file": "^9.3.33",
+    "resend": "^6.51.2",
+    "typebox": "^1.4.13",
+    "write-excel-file": "^4.1.24",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "bun-types": "latest"
-  },
-  "module": "src/index.js"
+    "@clack/prompts": "^1.9.1",
+    "@types/bun": "1.5.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/pluralize": "^0.0.33",
+    "citty": "^0.2.2",
+    "drizzle-kit": "1.0.0-rc.6",
+    "drizzle-seed": "1.0.0-rc.5",
+    "eta": "^4.6.2",
+    "knip": "^6.59.0",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "pino-pretty": "^13.2.0",
+    "pluralize": "^8.0.0",
+    "tsrs": "^7.1.0",
+    "typescript": "^7.1.2"
+  }
 }

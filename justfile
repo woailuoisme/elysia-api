@@ -1,0 +1,98 @@
+set shell := ["bash", "-uc"]
+set dotenv-load := true
+
+app_port := env("PORT", "3131")
+
+# 默认目标：显示所有可用指令
+default:
+    @just --list
+
+# 释放端口占用（默认 PORT=3131，亦可指定：`just kill-port 8080`）
+kill-port port=env("PORT", "3131"):
+    lsof -ti:{{ port }} | xargs kill -9 2>/dev/null || true
+
+# === 核心服务 ===
+
+dev:
+    bun run dev
+
+build:
+    bun run build
+
+start:
+    bun run start
+
+# === 代码质量与测试 ===
+
+fmt:
+    bun run fmt
+    bun x rumdl fmt .
+
+fmt-check:
+    bun run fmt:check
+
+lint:
+    bun run lint
+    bun x rumdl check .
+
+typecheck:
+    bun run typecheck
+
+test:
+    bun run test
+
+test-watch:
+    bun run test:watch
+
+test-coverage:
+    bun run test:coverage
+
+check: fmt-check lint typecheck test
+
+knip:
+    bun run knip
+
+# === 数据库操作 (Drizzle) ===
+
+db-push:
+    bun x drizzle-kit push
+
+db-generate:
+    bun x drizzle-kit generate
+
+db-migrate:
+    bun run db:migrate
+
+db-check:
+    bun x drizzle-kit check
+
+db-studio:
+    bun x drizzle-kit studio
+
+db-seed *args="":
+    bun run cli db seed {{ args }}
+
+db-reset *args="":
+    bun run cli db seed:reset {{ args }}
+
+# === 工具与运维 ===
+
+cli *args:
+    bun run cli {{ args }}
+
+install:
+    bun install --frozen-lockfile
+
+update:
+    bun update
+
+docker-build:
+    docker build -t elysia-api:local .
+
+# 压测（wrk）
+wrk path="/livez" *args="":
+    wrk -t4 -c200 -d30s --latency {{ args }} "http://127.0.0.1:{{ app_port }}{{ path }}"
+
+# 压测（oha）
+oha path="/livez" *args="":
+    oha -z 30s -c 200 --latency-correction {{ args }} "http://127.0.0.1:{{ app_port }}{{ path }}"

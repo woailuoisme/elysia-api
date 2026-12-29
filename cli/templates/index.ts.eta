@@ -1,0 +1,38 @@
+import { Elysia } from 'elysia';
+import * as <%= it.pluralPascal %>Model from './model';
+import type { <%= it.pluralPascal %>Service } from './service';
+
+export function create<%= it.pluralPascal %>Routes(service: <%= it.pluralPascal %>Service) {
+  return new Elysia({ name: '<%= it.pluralKebab %>-routes', prefix: '<%= it.mountPath %>', tags: ['<%= it.label %>'] })
+    .get(
+      '/',
+      { query: <%= it.pluralPascal %>Model.ListGet.Query, response: <%= it.pluralPascal %>Model.ListGet.Response },
+      ({ query }) => service.list(query),
+    )
+    .get(
+      '/:id',
+      { params: <%= it.pluralPascal %>Model.ByIdGet.Params, response: <%= it.pluralPascal %>Model.ByIdGet.Response },
+      ({ params }) => service.getById(params.id),
+    )
+    .post(
+      '/',
+      {
+        body: <%= it.pluralPascal %>Model.Post.Body,
+        response: { 201: <%= it.pluralPascal %>Model.Post.Response },
+      },
+      async ({ body, status }) => status(201, await service.create(body)),
+    )
+    .patch(
+      '/:id',
+      {
+        params: <%= it.pluralPascal %>Model.ByIdPatch.Params,
+        body: <%= it.pluralPascal %>Model.ByIdPatch.Body,
+        response: <%= it.pluralPascal %>Model.ByIdPatch.Response,
+      },
+      ({ params, body }) => service.update(params.id, body),
+    )
+    .delete('/:id', { params: <%= it.pluralPascal %>Model.ByIdDelete.Params }, async ({ params, status }) => {
+      await service.remove(params.id);
+      return status(204);
+    });
+}

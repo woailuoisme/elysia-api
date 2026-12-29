@@ -1,0 +1,5 @@
+[global]
+exclude = [".agents/skills/**", "node_modules/**", "dist/**"]
+
+[MD013]
+enabled = false
