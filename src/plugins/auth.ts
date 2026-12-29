@@ -5,6 +5,7 @@ import { USER_ROLES, type UserRole, type UserStatus } from '@/db/schema/users';
 import { type Permission, assertPermission, isAdminRole } from '@/lib/authz';
 import { sha256Hex } from '@/lib/crypto';
 import { ForbiddenError, InvalidTokenError, UnauthorizedError } from '@/lib/errors';
+import { extractBearerToken } from '@/lib/request';
 import { getServices } from '@/services';
 
 export interface AuthPrincipal {
@@ -31,17 +32,8 @@ export interface AuthPluginOptions {
   findUserById: (id: string) => Promise<LiveAdminRecord | null>;
 }
 
-/**
- * 严格按 API.md 仅从 Authorization: Bearer <token> 请求头提取令牌，
- * 不接受 URL query (?access_token=) 传递凭证（避免凭证泄露到访问日志）。
- */
-function extractBearerToken(headerValue: string | null): string | undefined {
-  if (!headerValue) {
-    return undefined;
-  }
-  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
-  return match?.[1]?.trim() || undefined;
-}
+const WWW_AUTHENTICATE_BEARER = { 'www-authenticate': 'Bearer' };
+const WWW_AUTHENTICATE_INVALID_TOKEN = { 'www-authenticate': 'Bearer error="invalid_token"' };
 
 function isValidPayload(payload: unknown): payload is { sub: string; email: string; role: UserRole; sv: number } {
   if (!payload || typeof payload !== 'object') {
@@ -62,11 +54,11 @@ function isValidPayload(payload: unknown): payload is { sub: string; email: stri
 async function verifyAccessPayload(request: Request, verify: (jwt?: string) => Promise<unknown>) {
   const token = extractBearerToken(request.headers.get('authorization'));
   if (!token) {
-    throw new UnauthorizedError('Authentication required');
+    throw new UnauthorizedError('Authentication required', undefined, WWW_AUTHENTICATE_BEARER);
   }
   const payload = await verify(token);
   if (!payload || !isValidPayload(payload)) {
-    throw new InvalidTokenError('Invalid or expired access token');
+    throw new InvalidTokenError('Invalid or expired access token', WWW_AUTHENTICATE_INVALID_TOKEN);
   }
   return payload;
 }
@@ -85,7 +77,7 @@ export function createAuthPlugin(options: AuthPluginOptions) {
     // 管理端每请求实时查库，确保禁用/降级/修改邮箱后会话立即失效
     const user = await options.findUserById(payload.sub);
     if (!user || user.status !== 'active' || user.sessionVersion !== payload.sv) {
-      throw new InvalidTokenError('Session has been revoked');
+      throw new InvalidTokenError('Session has been revoked', WWW_AUTHENTICATE_INVALID_TOKEN);
     }
     if (!isAdminRole(user.role)) {
       throw new ForbiddenError('Administrator privileges required');

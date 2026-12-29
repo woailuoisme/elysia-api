@@ -38,14 +38,18 @@ export class BadRequestError extends AppError {
 }
 
 export class UnauthorizedError extends AppError {
-  constructor(message = 'Authentication required', code: ErrorCode = ERROR_CODES.UNAUTHORIZED) {
-    super(code, 401, message);
+  constructor(
+    message = 'Authentication required',
+    code: ErrorCode = ERROR_CODES.UNAUTHORIZED,
+    headers?: Record<string, string>,
+  ) {
+    super(code, 401, message, headers ? { headers } : undefined);
   }
 }
 
 export class InvalidTokenError extends AppError {
-  constructor(message = 'Invalid or expired token') {
-    super(ERROR_CODES.INVALID_TOKEN, 401, message);
+  constructor(message = 'Invalid or expired token', headers?: Record<string, string>) {
+    super(ERROR_CODES.INVALID_TOKEN, 401, message, headers ? { headers } : undefined);
   }
 }
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@/app';
 import { ERROR_CODES } from '@/constants';
 import { isPgUniqueViolation } from '@/db/errors';
-import { getClientIp } from '@/lib/request';
+import { extractBearerToken, getClientIp } from '@/lib/request';
 import { configureServices, resetServices } from '@/services';
 import { createMemoryAuthStore, createMemoryMailer } from './helpers/memory-repos';
 
@@ -91,7 +91,29 @@ describe('auth lifecycle', () => {
     );
     expect(siblingTokenRes.status).toBe(401);
 
-    // 3b. 获取当前会话 GET /v1/auth/get-session
+    // 3b. 获取当前会话 GET /v1/auth/get-session + RFC 6750 WWW-Authenticate 校验
+    expect(extractBearerToken('Bearer abc')).toBe('abc');
+    expect(extractBearerToken('bearer abc')).toBe('abc');
+    expect(extractBearerToken('  Bearer   abc  ')).toBe('abc');
+    expect(extractBearerToken('BearerXYZ')).toBeUndefined();
+    expect(extractBearerToken('Basic abc')).toBeUndefined();
+    expect(extractBearerToken('Bearer   ')).toBeUndefined();
+    expect(extractBearerToken(null)).toBeUndefined();
+
+    const missingBearerRes = await app.handle(
+      new Request(`http://localhost/v1/auth/get-session?access_token=${encodeURIComponent(signUpData.accessToken)}`),
+    );
+    expect(missingBearerRes.status).toBe(401);
+    expect(missingBearerRes.headers.get('www-authenticate')).toBe('Bearer');
+
+    const invalidBearerRes = await app.handle(
+      new Request('http://localhost/v1/auth/get-session', {
+        headers: { authorization: 'Bearer invalid.jwt.token' },
+      }),
+    );
+    expect(invalidBearerRes.status).toBe(401);
+    expect(invalidBearerRes.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"');
+
     const sessionRes = await app.handle(
       new Request('http://localhost/v1/auth/get-session', {
         headers: { authorization: `Bearer ${signUpData.accessToken}` },
@@ -100,7 +122,7 @@ describe('auth lifecycle', () => {
     expect(sessionRes.status).toBe(200);
     expect(((await sessionRes.json()) as { user: { email: string } }).user.email).toBe('ada@example.com');
 
-    // 4. 错误密码 401
+    // 4. 错误密码 401（表单认证不返回 Bearer challenge）
     const badLogin = await app.handle(
       new Request('http://localhost/v1/auth/sign-in/email', {
         method: 'POST',
@@ -109,6 +131,7 @@ describe('auth lifecycle', () => {
       }),
     );
     expect(badLogin.status).toBe(401);
+    expect(badLogin.headers.get('www-authenticate')).toBeNull();
 
     // 5. 普通用户不能登录管理端
     const userOnAdmin = await app.handle(

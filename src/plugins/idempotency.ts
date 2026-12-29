@@ -13,7 +13,7 @@ import {
   isValidIdempotencyKey,
 } from '@/lib/idempotency';
 import { getAppLogger } from '@/lib/logger';
-import { type ServerWithRequestIp, getClientIp } from '@/lib/request';
+import { type ServerWithRequestIp, extractBearerToken, getClientIp } from '@/lib/request';
 import { getRequestId } from '@/plugins/request-id';
 
 const log = getAppLogger('idempotency');
@@ -100,9 +100,7 @@ async function serializeResponse(
 }
 
 function defaultResolveScope(request: Request, server: ServerWithRequestIp | null | undefined, trustProxy: boolean) {
-  const auth = request.headers.get('authorization');
-  const bearerMatch = auth ? /^Bearer\s+(.+)$/i.exec(auth.trim()) : null;
-  const token = bearerMatch?.[1]?.trim();
+  const token = extractBearerToken(request.headers.get('authorization'));
   if (token) {
     return `bearer:${sha256Hex(token).slice(0, 32)}`;
   }

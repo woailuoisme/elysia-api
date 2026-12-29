@@ -22,3 +22,15 @@ export function getClientIp(
   }
   return server?.requestIP?.(request)?.address ?? null;
 }
+
+/**
+ * 严格按 RFC 6750 仅从 Authorization: Bearer <token> 请求头提取令牌（大小写不敏感、要求空白分隔），
+ * 不接受 URL query (?access_token=) 传递凭证，避免凭证泄露到访问日志。
+ */
+export function extractBearerToken(headerValue: string | null): string | undefined {
+  if (!headerValue) {
+    return undefined;
+  }
+  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
+  return match?.[1]?.trim() || undefined;
+}
