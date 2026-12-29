@@ -1,6 +1,6 @@
 import { Elysia, ElysiaStatus } from 'elysia';
 import { round } from 'es-toolkit';
-import { HEALTH_PROBES, REQUEST_ID_HEADER } from '@/constants';
+import { REQUEST_ID_HEADER, isObservabilityExempt } from '@/constants';
 import { generateUuidV7 } from '@/lib/crypto';
 import { createRequestLogger } from '@/lib/logger';
 import { getCurrentSpan } from '@/lib/telemetry';
@@ -45,13 +45,13 @@ export const requestIdPlugin = new Elysia({ name: 'request-id' })
     };
   })
   .onAfterResponse('global', ({ request, responseValue, set }) => {
-    const { pathname } = new URL(request.url);
-    if (HEALTH_PROBES.has(pathname)) {
-      return;
-    }
     const start = requestStartTimes.get(request);
     const durationMs = start !== undefined ? round(performance.now() - start, 2) : 0;
     const statusCode = resolveResponseStatus(responseValue, set.status);
+    if (isObservabilityExempt(request, statusCode)) {
+      return;
+    }
+    const { pathname } = new URL(request.url);
     const requestId = getRequestId(request);
     const traceId = getCurrentSpan()?.spanContext().traceId;
     const log = createRequestLogger(requestId, traceId);

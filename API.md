@@ -331,7 +331,7 @@ GET /v1/admin/users?filter[status]=active&filter[role]=user,admin&filter[created
 - **已认证用户**：标准业务并发配额；
 - **敏感认证端点**：防暴力破解的严格限制。
 
-Webhook 回调端点（`/v1/webhooks`）与健康检查/文档端点（`/`、`/livez`、`/readyz`、`/openapi.json`、`/docs`）**不做限流**。
+Webhook 回调端点（`/v1/webhooks`）与健康检查/文档/浏览器图标端点（`/`、`/livez`、`/readyz`、`/favicon.ico`、`/openapi.json`、`/docs`）**不做限流**。
 
 限流基于 Elysia 原生限流插件 + Redis 原子 Lua 脚本实现，**所有受限流的 `/v1/*` 响应**（包括放行与 `429`）均返回配额状态头：`X-RateLimit-Limit` 为策略上限，`X-RateLimit-Remaining` 为窗口内剩余次数，`X-RateLimit-Reset` 为重置时间（Unix 秒）。超出配额时返回 `429 Too Many Requests` 并附带 `Retry-After` 建议等待秒数。
 

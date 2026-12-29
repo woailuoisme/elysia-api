@@ -1,13 +1,12 @@
 import { getCurrentSpan, opentelemetry } from '@elysia/opentelemetry';
 import { Elysia, inAotBuild } from 'elysia';
 import { env } from '@/config/env';
-import { HEALTH_PROBES } from '@/constants';
+import { isObservabilityExempt } from '@/constants';
 
 export { getCurrentSpan };
 
 function shouldTraceRequest(request: Request): boolean {
-  const { pathname } = new URL(request.url);
-  return !HEALTH_PROBES.has(pathname);
+  return !isObservabilityExempt(request);
 }
 
 /**

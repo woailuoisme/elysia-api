@@ -51,10 +51,13 @@ export const IDEMPOTENCY_DEFAULTS = {
   nonReplayableHeaderPrefixes: ['access-control-', 'x-ratelimit-'] as const,
 } as const;
 
+export const HEALTH_PROBES = new Set(['/livez', '/readyz']);
+const NO_CONTENT_BROWSER_PATHS = new Set(['/favicon.ico']);
+
 export const RATE_LIMIT_EXEMPT_PATHS = new Set([
   '/',
-  '/livez',
-  '/readyz',
+  ...HEALTH_PROBES,
+  ...NO_CONTENT_BROWSER_PATHS,
   '/openapi.json',
   '/docs',
   `${API_PREFIX}/webhooks`,
@@ -62,7 +65,18 @@ export const RATE_LIMIT_EXEMPT_PATHS = new Set([
 
 export const RATE_LIMIT_AUTH_PREFIXES = AUTH_PREFIXES;
 
-export const HEALTH_PROBES = new Set(['/livez', '/readyz']);
+/** 判断请求是否跳过访问日志、Server-Timing 与 OpenTelemetry 追踪（/favicon.ico 仅豁免预期的 GET/HEAD 204） */
+export function isObservabilityExempt(request: Request, statusCode?: number): boolean {
+  const { pathname } = new URL(request.url);
+  if (HEALTH_PROBES.has(pathname)) {
+    return true;
+  }
+  if (!NO_CONTENT_BROWSER_PATHS.has(pathname)) {
+    return false;
+  }
+  const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
+  return isReadMethod && (statusCode === undefined || statusCode === 204);
+}
 
 export const REQUEST_ID_HEADER = 'x-request-id';
 

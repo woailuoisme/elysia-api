@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { createApp } from '@/app';
-import { ERROR_CODES } from '@/constants';
+import { ERROR_CODES, isObservabilityExempt } from '@/constants';
 
 describe('app integration', () => {
   it('serves /, /livez, /readyz (200 & 503), and x-request-id', async () => {
@@ -49,6 +49,39 @@ describe('app integration', () => {
     });
   });
 
+  it('handles GET/HEAD /favicon.ico with 204 and scopes observability exemptions precisely', async () => {
+    const app = createApp({ rateLimitEnabled: false });
+    await app.modules;
+
+    const responses = await Promise.all(
+      (['GET', 'HEAD'] as const).map(async (method) => {
+        const res = await app.handle(new Request('http://localhost/favicon.ico', { method }));
+        return {
+          status: res.status,
+          cacheControl: res.headers.get('cache-control'),
+          requestId: res.headers.get('x-request-id'),
+          body: await res.text(),
+        };
+      }),
+    );
+    for (const res of responses) {
+      expect(res.status).toBe(204);
+      expect(res.cacheControl).toBe('public, max-age=86400');
+      expect(res.requestId).toBeTruthy();
+      expect(res.body).toBe('');
+    }
+
+    const postRes = await app.handle(new Request('http://localhost/favicon.ico', { method: 'POST' }));
+    expect(postRes.status).toBe(404);
+
+    expect(isObservabilityExempt(new Request('http://localhost/livez'), 200)).toBe(true);
+    expect(isObservabilityExempt(new Request('http://localhost/favicon.ico'), 204)).toBe(true);
+    expect(isObservabilityExempt(new Request('http://localhost/favicon.ico', { method: 'HEAD' }), 204)).toBe(true);
+    expect(isObservabilityExempt(new Request('http://localhost/favicon.ico'), 500)).toBe(false);
+    expect(isObservabilityExempt(new Request('http://localhost/favicon.ico', { method: 'POST' }), 404)).toBe(false);
+    expect(isObservabilityExempt(new Request('http://localhost/missing'), 404)).toBe(false);
+  });
+
   it('exposes /openapi.json with bearerAuth and /docs Redoc UI', async () => {
     const app = createApp({ rateLimitEnabled: false });
     await app.modules;
@@ -64,6 +97,7 @@ describe('app integration', () => {
     expect(spec.components?.securitySchemes?.bearerAuth).toBeDefined();
     expect(spec.paths?.['/livez']).toBeDefined();
     expect(spec.paths?.['/readyz']).toBeDefined();
+    expect(spec.paths?.['/favicon.ico']).toBeUndefined();
 
     const docsRes = await app.handle('http://localhost/docs');
     expect(docsRes.status).toBe(200);

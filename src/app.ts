@@ -24,6 +24,12 @@ import { createServerTimingPlugin } from '@/plugins/server-timing';
 // Elysia v2 不内置 MIME 嗅探器，必须在路由处理文件上传前显式注册
 setFileTypeDetector(fileTypeFromBlob);
 
+const respondNoFavicon = () =>
+  new Response(null, {
+    status: 204,
+    headers: { 'cache-control': 'public, max-age=86400' },
+  });
+
 export interface AppDeps {
   health?: Partial<HealthPluginDeps>;
   rateLimitStore?: RateLimitStore;
@@ -67,6 +73,8 @@ export function createApp(deps: AppDeps = {}) {
       }),
     )
     .use(createOpenApiPlugin())
+    .get('/favicon.ico', { detail: { hide: true } }, respondNoFavicon)
+    .head('/favicon.ico', { detail: { hide: true } }, respondNoFavicon)
     .use(createHealthPlugin(healthDeps))
     .use(auth)
     .use(users)
