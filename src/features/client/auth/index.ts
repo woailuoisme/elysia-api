@@ -13,7 +13,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       response: { 201: AuthModel.SignUpEmailPost.Response },
       detail: {
         summary: '邮箱注册',
-        description: '原子创建用户与密码凭证，发送邮箱验证链接与 6 位 OTP，并签发初始令牌对。',
+        description: '原子创建用户与密码凭证，发送 6 位邮箱验证 OTP，并签发初始令牌对。',
         responses: {
           201: { description: '注册成功并签发令牌' },
         },
@@ -195,7 +195,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       detail: {
         summary: '申请更换邮箱',
         description:
-          '向新邮箱发送验证链接与 6 位 OTP；与当前邮箱相同返回 400，若新邮箱已被占用则防枚举静默返回 204。确认换邮请调用 `POST /v1/auth/verify-email`。',
+          '向新邮箱发送 6 位 OTP；与当前邮箱相同返回 400，若新邮箱已被占用则防枚举静默返回 204。确认换邮请调用 `POST /v1/auth/verify-email`。',
         responses: {
           204: { description: '已受理（防枚举）' },
         },
@@ -249,7 +249,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       detail: {
         summary: '验证邮箱或确认换邮',
         description:
-          '支持 `token` 或 `email + otp` 双模式凭证，一次性核销并作废同批次兄弟凭证。换邮场景会原子更新邮箱、递增 `sessionVersion` 并吊销全部会话。',
+          '通过 `email + otp` 一次性核销并作废同批次凭证。换邮场景会原子更新邮箱、递增 `sessionVersion` 并吊销全部会话。',
         responses: {
           204: { description: '验证成功' },
         },
@@ -266,7 +266,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       body: AuthModel.SendVerificationEmailPost.Body,
       detail: {
         summary: '重发验证邮件',
-        description: '仅对未验证邮箱发送新的验证链接与 6 位 OTP；未知或已验证邮箱均防枚举静默返回 204。',
+        description: '仅对未验证邮箱发送新的 6 位 OTP；未知或已验证邮箱均防枚举静默返回 204。',
         responses: {
           204: { description: '已受理（防枚举）' },
         },
@@ -283,7 +283,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       body: AuthModel.RequestPasswordResetPost.Body,
       detail: {
         summary: '申请密码重置',
-        description: '向正常状态账号发送重置链接与 6 位 OTP；账号不存在或禁用时防枚举静默返回 204。',
+        description: '向正常状态账号发送 6 位重置 OTP；账号不存在或禁用时防枚举静默返回 204。',
         responses: {
           204: { description: '已受理（防枚举）' },
         },
@@ -300,8 +300,7 @@ export const clientAuth = new Elysia({ name: 'client-auth-routes', prefix: '/v1/
       body: AuthModel.ResetPasswordPost.Body,
       detail: {
         summary: '重置密码',
-        description:
-          '通过 `token` 或 `email + otp` 设置新密码，同时作废同用途凭证、递增 `sessionVersion` 并吊销全部会话。',
+        description: '通过 `email + otp` 设置新密码，同时作废同用途凭证、递增 `sessionVersion` 并吊销全部会话。',
         responses: {
           204: { description: '密码已重置' },
         },

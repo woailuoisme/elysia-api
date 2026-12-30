@@ -12,14 +12,6 @@ import { extractBearerToken, getClientIp } from '@/lib/request';
 import { configureServices, resetServices } from '@/services';
 import { createMemoryAuthStore, createMemoryMailer } from './helpers/memory-repos';
 
-function extractToken(text: string): string {
-  const match = /验证令牌[：:]\s*([A-Za-z0-9_-]+)/u.exec(text);
-  if (!match?.[1]) {
-    throw new Error(`No token found in email text: ${text}`);
-  }
-  return match[1];
-}
-
 function extractOtp(text: string): string {
   const match = /验证码（OTP）\s*(\d{6})/u.exec(text);
   if (!match?.[1]) {
@@ -77,8 +69,7 @@ describe('auth lifecycle', () => {
     );
     expect(dupRes.status).toBe(409);
 
-    // 3. 通过 6 位 OTP 验证邮箱后，同批链接 token 也立即失效
-    const verifyToken = extractToken(mailer.sent[0]!.text);
+    // 3. 通过 6 位 OTP 验证邮箱后，同一 OTP 不可重复使用
     const verifyOtp = extractOtp(mailer.sent[0]!.text);
     const verifyRes = await app.handle(
       new Request('http://localhost/v1/auth/verify-email', {
@@ -89,14 +80,14 @@ describe('auth lifecycle', () => {
     );
     expect(verifyRes.status).toBe(204);
 
-    const siblingTokenRes = await app.handle(
+    const replayOtpRes = await app.handle(
       new Request('http://localhost/v1/auth/verify-email', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: verifyToken }),
+        body: JSON.stringify({ email: 'ada@example.com', otp: verifyOtp }),
       }),
     );
-    expect(siblingTokenRes.status).toBe(401);
+    expect(replayOtpRes.status).toBe(401);
 
     // 3b. 获取当前会话 GET /v1/auth/get-session + RFC 6750 WWW-Authenticate 校验
     expect(extractBearerToken('Bearer abc')).toBe('abc');
@@ -208,12 +199,12 @@ describe('auth lifecycle', () => {
     expect(forgotRes.status).toBe(204);
     expect(mailer.sent).toHaveLength(2);
 
-    const resetToken = extractToken(mailer.sent[1]!.text);
+    const resetOtp = extractOtp(mailer.sent[1]!.text);
     const resetRes = await app.handle(
       new Request('http://localhost/v1/auth/reset-password', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: resetToken, newPassword: 'NewPassword456!' }),
+        body: JSON.stringify({ email: 'ada@example.com', otp: resetOtp, newPassword: 'NewPassword456!' }),
       }),
     );
     expect(resetRes.status).toBe(204);
@@ -397,7 +388,7 @@ describe('auth lifecycle', () => {
       new Request('http://localhost/v1/auth/verify-email', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: extractToken(mailer.sent[1]!.text) }),
+        body: JSON.stringify({ email: 'ada@example.com', otp: extractOtp(mailer.sent[1]!.text) }),
       }),
     );
     expect(verifyAda.status).toBe(204);
@@ -792,14 +783,14 @@ describe('auth lifecycle', () => {
     expect(firstResend.status).toBe(204);
     expect(mailer.sent).toHaveLength(2);
     // 重发作废了旧批次凭证
-    const oldTokenTry = await app.handle(
+    const oldOtpTry = await app.handle(
       new Request('http://localhost/v1/auth/verify-email', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: extractToken(mailer.sent[0]!.text) }),
+        body: JSON.stringify({ email: 'guard@example.com', otp: extractOtp(mailer.sent[0]!.text) }),
       }),
     );
-    expect(oldTokenTry.status).toBe(401);
+    expect(oldOtpTry.status).toBe(401);
 
     const cooldownResend = await app.handle(
       new Request('http://localhost/v1/auth/send-verification-email', {
@@ -845,7 +836,7 @@ describe('auth lifecycle', () => {
     );
     expect(changeReq.status).toBe(204);
     expect(mailer.sent).toHaveLength(3);
-    const changeLinkToken = extractToken(mailer.sent[2]!.text);
+    const changeOtp = extractOtp(mailer.sent[2]!.text);
 
     const racerRes = await app.handle(
       new Request('http://localhost/v1/auth/sign-up/email', {
@@ -860,14 +851,14 @@ describe('auth lifecycle', () => {
       new Request('http://localhost/v1/auth/verify-email', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: changeLinkToken }),
+        body: JSON.stringify({ email: 'raced@example.com', otp: changeOtp }),
       }),
     );
     expect(conflictConfirm.status).toBe(409);
     const unusedRows = [...authStore.verificationsByValue.values()].filter(
       (v) => v.userId === guardData.user.id && v.identifier === 'change_email' && v.usedAt === null,
     );
-    expect(unusedRows).toHaveLength(2);
+    expect(unusedRows).toHaveLength(1);
 
     // 5. sign-out 显式传 refreshToken 仅吊销对应会话且不可跨用户吊销
     const secondLogin = await app.handle(

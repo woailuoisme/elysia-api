@@ -143,13 +143,6 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function hashVerificationInput(
-  identifier: VerificationPurpose,
-  input: { token: string } | { email: string; otp: string },
-): string {
-  return 'token' in input ? sha256Hex(input.token) : hashOtp(identifier, normalizeEmail(input.email), input.otp);
-}
-
 function toSessionItem(row: SessionRow, currentSessionId: string): AuthModel.SessionItem {
   return {
     id: row.id,
@@ -234,24 +227,19 @@ async function assertCurrentPassword(userId: string, password: string): Promise<
   return passwordHash;
 }
 
-/** 作废旧记录并原子创建链接 Token 与 6 位 OTP 双凭证（遇全局唯一碰撞自动重试） */
-async function sendDualVerification(
+/** 作废旧记录并原子创建 6 位 OTP 凭证（遇全局唯一碰撞自动重试） */
+async function sendOtpVerification(
   user: UserRow,
   identifier: VerificationPurpose,
-  ttlSeconds: number,
   targetEmail?: string,
 ): Promise<void> {
   const { authRepo, dispatchEmail } = getServices();
   const recipient = targetEmail ?? user.email;
   const target = identifier === 'change_email' ? recipient : null;
 
-  const insertPair = async (
-    attempt: number,
-  ): Promise<{ rawToken: string; otp: string; tokenRecordId: string; otpRecordId: string } | null> => {
+  const insertOtp = async (attempt: number): Promise<{ otp: string; otpRecordId: string } | null> => {
     const now = new Date();
-    const rawToken = generateOpaqueToken();
     const otp = generateOtpCode();
-    const tokenRecordId = generateUuidV7();
     const otpRecordId = generateUuidV7();
 
     try {
@@ -262,15 +250,6 @@ async function sendDualVerification(
         }
         await txRepo.invalidateUserVerifications(user.id, [identifier], now);
         await txRepo.createVerifications([
-          {
-            id: tokenRecordId,
-            userId: user.id,
-            identifier,
-            value: sha256Hex(rawToken),
-            target,
-            expiresAt: addSeconds(now, ttlSeconds, { in: utc }),
-            createdAt: now,
-          },
           {
             id: otpRecordId,
             userId: user.id,
@@ -283,28 +262,26 @@ async function sendDualVerification(
         ]);
         return true;
       });
-      return inserted ? { rawToken, otp, tokenRecordId, otpRecordId } : null;
+      return inserted ? { otp, otpRecordId } : null;
     } catch (error) {
       if (attempt < OTP_INSERT_MAX_RETRIES && isPgUniqueViolation(error)) {
-        return insertPair(attempt + 1);
+        return insertOtp(attempt + 1);
       }
       throw error;
     }
   };
 
-  const pair = await insertPair(1);
-  if (!pair) {
+  const created = await insertOtp(1);
+  if (!created) {
     return;
   }
 
   const message = await EMAIL_BUILDERS[identifier]({
     to: recipient,
-    name: user.name,
-    token: pair.rawToken,
-    otp: pair.otp,
+    otp: created.otp,
   });
 
-  const tokenRecordIds = [pair.tokenRecordId, pair.otpRecordId];
+  const tokenRecordIds = [created.otpRecordId];
   try {
     await dispatchEmail(message, { tokenRecordIds });
   } catch (error) {
@@ -339,7 +316,7 @@ export async function signUpEmail(
 
   // 注册已落库：邮件派发异常不应导致 5xx 后重试触发 409，记录告警并允许用户重发验证邮件
   try {
-    await sendDualVerification(user, 'verify_email', AUTH_TOKEN.VERIFY_TOKEN_TTL_SECONDS);
+    await sendOtpVerification(user, 'verify_email');
   } catch (error) {
     log.warn('Failed to dispatch initial verification email after signup', { err: error, userId: user.id });
   }
@@ -494,7 +471,7 @@ export async function changeEmail(userId: string, newEmailInput: string): Promis
   if (!(await otpGuard.allowSend('change_email', newEmail))) {
     return;
   }
-  await sendDualVerification(user, 'change_email', AUTH_TOKEN.VERIFY_TOKEN_TTL_SECONDS, newEmail);
+  await sendOtpVerification(user, 'change_email', newEmail);
 }
 
 async function handleOtpFailure(
@@ -570,24 +547,16 @@ async function consumeVerificationWithLockout(params: {
 
 export async function verifyEmail(input: AuthModel.VerifyEmailPost['Body']): Promise<void> {
   const now = new Date();
-  const lookups: VerificationLookup[] =
-    'token' in input
-      ? (() => {
-          const tokenHash = sha256Hex(input.token);
-          return [
-            { value: tokenHash, identifier: 'verify_email' },
-            { value: tokenHash, identifier: 'change_email' },
-          ];
-        })()
-      : [
-          { value: hashVerificationInput('verify_email', input), identifier: 'verify_email' },
-          { value: hashVerificationInput('change_email', input), identifier: 'change_email' },
-        ];
+  const email = normalizeEmail(input.email);
+  const lookups: VerificationLookup[] = [
+    { value: hashOtp('verify_email', email, input.otp), identifier: 'verify_email' },
+    { value: hashOtp('change_email', email, input.otp), identifier: 'change_email' },
+  ];
 
   await consumeVerificationWithLockout({
     scope: 'verify_email',
     lookups,
-    emailInput: 'email' in input ? input.email : undefined,
+    emailInput: email,
     invalidatePurposes: ['verify_email', 'change_email'],
     errorMessage: 'Invalid or expired verification credential',
     now,
@@ -629,7 +598,7 @@ export async function sendVerificationEmail(emailInput: string): Promise<void> {
   if (!(await otpGuard.allowSend('verify_email', email))) {
     return;
   }
-  await sendDualVerification(user, 'verify_email', AUTH_TOKEN.VERIFY_TOKEN_TTL_SECONDS);
+  await sendOtpVerification(user, 'verify_email');
 }
 
 export async function requestPasswordReset(emailInput: string): Promise<void> {
@@ -642,18 +611,19 @@ export async function requestPasswordReset(emailInput: string): Promise<void> {
   if (!(await otpGuard.allowSend('reset_password', email))) {
     return;
   }
-  await sendDualVerification(user, 'reset_password', AUTH_TOKEN.RESET_TOKEN_TTL_SECONDS);
+  await sendOtpVerification(user, 'reset_password');
 }
 
 export async function resetPassword(input: AuthModel.ResetPasswordPost['Body']): Promise<void> {
-  const value = hashVerificationInput('reset_password', input);
+  const email = normalizeEmail(input.email);
+  const value = hashOtp('reset_password', email, input.otp);
   const now = new Date();
   const passwordHash = await hashPassword(input.newPassword);
 
   await consumeVerificationWithLockout({
     scope: 'reset_password',
     lookups: [{ value, identifier: 'reset_password' }],
-    emailInput: 'email' in input ? input.email : undefined,
+    emailInput: email,
     invalidatePurposes: ['reset_password'],
     errorMessage: 'Invalid or expired reset credential',
     now,

@@ -94,7 +94,7 @@ Authorization: Bearer <your_access_token>
 
 | 方法 | 路径 | 认证 | 说明 |
 | :--- | :--- | :--: | :--- |
-| `POST` | `/v1/auth/sign-up/email` | 公开 | 邮箱密码注册（创建 `user` + `account[credential]`，异步派发验证链接与 OTP；首封邮件派发失败仅告警，仍返回 `201`，可调用重发接口） |
+| `POST` | `/v1/auth/sign-up/email` | 公开 | 邮箱密码注册（创建 `user` + `account[credential]`，异步派发 6 位 OTP 验证邮件；首封邮件派发失败仅告警，仍返回 `201`，可调用重发接口） |
 | `POST` | `/v1/auth/sign-in/email` | 公开 | 邮箱密码登录，签发 JWT（含 `sid`）与刷新令牌 |
 | `GET` | `/v1/auth/get-session` | Bearer | 获取当前认证用户资料（返回 `{ user }` 包装对象） |
 | `POST` | `/v1/auth/refresh-token` | 公开 | 事务化刷新令牌轮换（检测重放后级联吊销全部会话） |
@@ -107,10 +107,10 @@ Authorization: Bearer <your_access_token>
 | `POST` | `/v1/auth/change-email` | Bearer | 申请更换邮箱（同邮箱 `400`，占用或冷却中防枚举静默 `204`） |
 | `POST` | `/v1/auth/change-password` | Bearer | 修改密码并递增 `sessionVersion`、作废挂起敏感令牌及全部会话（`204`） |
 | `POST` | `/v1/auth/delete-user` | Bearer | 验密后删除账号（禁止 `superadmin` 自删，级联清理凭证、会话与验证记录，`204`） |
-| `POST` | `/v1/auth/verify-email` | 公开 | 使用链接 Token 或 `email + 6位 OTP` 验证邮箱或确认换邮（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
+| `POST` | `/v1/auth/verify-email` | 公开 | 使用 `email + 6位 OTP` 验证邮箱或确认换邮（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
 | `POST` | `/v1/auth/send-verification-email` | 公开 | 重发邮箱验证邮件（防枚举 + 60s 邮箱冷却，`204`） |
 | `POST` | `/v1/auth/request-password-reset` | 公开 | 申请密码重置邮件（防枚举 + 60s 邮箱冷却，`204`） |
-| `POST` | `/v1/auth/reset-password` | 公开 | 使用链接 Token 或 `email + 6位 OTP` 重置密码并吊销全部会话（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
+| `POST` | `/v1/auth/reset-password` | 公开 | 使用 `email + 6位 OTP` 重置密码并吊销全部会话（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
 
 管理端认证端点同步挂载于 `/v1/admin/auth`：`POST /sign-in/email`、`POST /refresh-token`、`GET /me`（直接返回用户对象）、`PATCH /password`、`POST /sign-out`。
 

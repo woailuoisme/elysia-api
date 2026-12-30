@@ -1,12 +1,9 @@
 import { createTransport, type Transporter } from 'nodemailer';
-import type { ReactElement } from 'react';
 import { render } from 'react-email';
 import { Resend } from 'resend';
 import { env } from '@/config/env';
-import { AUTH_TOKEN } from '@/constants';
-import { ChangeEmail } from '@/emails/change-email';
-import { ResetPasswordEmail } from '@/emails/reset-password';
-import { VerifyEmail } from '@/emails/verify-email';
+import type { VerificationPurpose } from '@/db/schema/auth';
+import { AUTH_EMAIL_COPY, AuthActionEmail, OTP_TTL_MINUTES } from '@/emails/auth-action-email';
 import { getAppLogger } from '@/lib/logger';
 
 const log = getAppLogger('mailer');
@@ -112,96 +109,26 @@ export function createMailer(): Mailer {
   });
 }
 
-function buildActionUrl(actionPath: string, token: string): string {
-  const baseUrl = env.APP_URL.replace(/\/+$/u, '');
-  return `${baseUrl}${actionPath}?token=${encodeURIComponent(token)}`;
-}
-
-function buildPlainText(params: {
-  name: string;
-  actionVerb: string;
-  actionUrl: string;
-  token: string;
-  otp?: string;
-  otpLabel: string;
-}): string {
-  const otpMinutes = Math.round(AUTH_TOKEN.OTP_TTL_SECONDS / 60);
-  const otpBlock = params.otp ? `\n${params.otpLabel} ${params.otp}（${otpMinutes} 分钟内有效）\n` : '';
-  return `你好，${params.name}：${otpBlock}\n${params.actionVerb}：\n${params.actionUrl}\n\n验证令牌：${params.token}\n\n${env.APP_NAME} · 系统自动发送，请勿直接回复\n`;
-}
-
-async function renderMailMessage(
-  to: string,
-  subject: string,
-  element: ReactElement,
-  text: string,
-): Promise<MailMessage> {
-  const html = await render(element);
-  return { to, subject, html, text };
-}
-
-export async function buildVerificationEmail(params: {
+interface AuthEmailParams {
   to: string;
-  name: string;
-  token: string;
-  otp?: string;
-}): Promise<MailMessage> {
-  const actionUrl = buildActionUrl('/verify-email', params.token);
-  return renderMailMessage(
-    params.to,
-    `验证你的 ${env.APP_NAME} 电子邮箱`,
-    VerifyEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
-    buildPlainText({
-      name: params.name,
-      actionVerb: '点击链接验证邮箱',
-      actionUrl,
-      token: params.token,
-      otp: params.otp,
-      otpLabel: '邮箱验证码（OTP）',
-    }),
-  );
+  otp: string;
 }
 
-export async function buildPasswordResetEmail(params: {
-  to: string;
-  name: string;
-  token: string;
-  otp?: string;
-}): Promise<MailMessage> {
-  const actionUrl = buildActionUrl('/reset-password', params.token);
-  return renderMailMessage(
-    params.to,
-    `重置你的 ${env.APP_NAME} 登录密码`,
-    ResetPasswordEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
-    buildPlainText({
-      name: params.name,
-      actionVerb: '点击链接重置密码',
-      actionUrl,
-      token: params.token,
-      otp: params.otp,
-      otpLabel: '重置验证码（OTP）',
-    }),
-  );
+async function buildAuthEmail(kind: VerificationPurpose, params: AuthEmailParams): Promise<MailMessage> {
+  const copy = AUTH_EMAIL_COPY[kind];
+  const text = `${copy.heading}\n\n${copy.description}\n\n${copy.otpLabel} ${params.otp}（${OTP_TTL_MINUTES} 分钟内有效）\n\n${copy.securityNote}\n\n${env.APP_NAME} · 系统自动发送，请勿直接回复\n`;
+  const html = await render(AuthActionEmail({ kind, appName: env.APP_NAME, otp: params.otp }));
+  return { to: params.to, subject: copy.subject(env.APP_NAME), html, text };
 }
 
-export async function buildChangeEmailVerificationEmail(params: {
-  to: string;
-  name: string;
-  token: string;
-  otp?: string;
-}): Promise<MailMessage> {
-  const actionUrl = buildActionUrl('/verify-email', params.token);
-  return renderMailMessage(
-    params.to,
-    `确认你的新 ${env.APP_NAME} 电子邮箱`,
-    ChangeEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
-    buildPlainText({
-      name: params.name,
-      actionVerb: '点击链接确认新邮箱',
-      actionUrl,
-      token: params.token,
-      otp: params.otp,
-      otpLabel: '换邮验证码（OTP）',
-    }),
-  );
+export function buildVerificationEmail(params: AuthEmailParams): Promise<MailMessage> {
+  return buildAuthEmail('verify_email', params);
+}
+
+export function buildPasswordResetEmail(params: AuthEmailParams): Promise<MailMessage> {
+  return buildAuthEmail('reset_password', params);
+}
+
+export function buildChangeEmailVerificationEmail(params: AuthEmailParams): Promise<MailMessage> {
+  return buildAuthEmail('change_email', params);
 }

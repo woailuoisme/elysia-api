@@ -97,8 +97,6 @@ export const EMAIL_REGEX =
 export const AUTH_TOKEN = {
   OTP_LENGTH: 6,
   OTP_TTL_SECONDS: 600,
-  RESET_TOKEN_TTL_SECONDS: 3600,
-  VERIFY_TOKEN_TTL_SECONDS: 86_400,
 } as const;
 
 export const EXCEL = {

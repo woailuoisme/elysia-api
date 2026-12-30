@@ -218,15 +218,6 @@ export const DeleteUserPost = {
 };
 export type DeleteUserPost = UnwrapModels<typeof DeleteUserPost>;
 
-const TokenCredentialSchema = z.strictObject({
-  token: z
-    .string()
-    .min(20)
-    .max(256)
-    .describe('邮件链接携带的一次性验证令牌。')
-    .meta({ examples: ['vt_0123456789abcdef0123456789abcdef'] }),
-});
-
 const OtpCredentialSchema = z.strictObject({
   email: z
     .email()
@@ -240,9 +231,9 @@ const OtpCredentialSchema = z.strictObject({
     .meta({ examples: ['482910'] }),
 });
 
-// 支持链接 token 或 email + 6 位 OTP 双模式验证邮箱（涵盖注册验证与 change-email）
+// 仅支持 email + 6 位 OTP 验证邮箱（涵盖注册验证与 change-email）
 export const VerifyEmailPost = {
-  Body: z.union([TokenCredentialSchema, OtpCredentialSchema]),
+  Body: OtpCredentialSchema,
 };
 export type VerifyEmailPost = UnwrapModels<typeof VerifyEmailPost>;
 
@@ -256,11 +247,8 @@ export const RequestPasswordResetPost = {
 };
 export type RequestPasswordResetPost = UnwrapModels<typeof RequestPasswordResetPost>;
 
-// 支持链接 token 或 email + 6 位 OTP 双模式重置密码
+// 仅支持 email + 6 位 OTP 重置密码
 export const ResetPasswordPost = {
-  Body: z.union([
-    TokenCredentialSchema.extend({ newPassword: NewPasswordSchema }),
-    OtpCredentialSchema.extend({ newPassword: NewPasswordSchema }),
-  ]),
+  Body: OtpCredentialSchema.extend({ newPassword: NewPasswordSchema }),
 };
 export type ResetPasswordPost = UnwrapModels<typeof ResetPasswordPost>;

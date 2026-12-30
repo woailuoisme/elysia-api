@@ -32,30 +32,25 @@ describe('mailer, queue, and worker', () => {
     expect(maskEmail('invalid')).toBe('***');
   });
 
-  it('renders React Email templates into HTML and plain text with Chinese copy', async () => {
+  it('renders React Email OTP-only templates into HTML and plain text without links', async () => {
     const [verify, reset, change] = await Promise.all([
-      buildVerificationEmail({ to: 'ada@example.com', name: '林徽因', token: 'vt_sample_token_123456', otp: '482910' }),
-      buildPasswordResetEmail({
-        to: 'ada@example.com',
-        name: '林徽因',
-        token: 'rt_sample_token_123456',
-        otp: '739154',
-      }),
-      buildChangeEmailVerificationEmail({
-        to: 'new@example.com',
-        name: '林徽因',
-        token: 'ct_sample_token_123456',
-        otp: '615028',
-      }),
+      buildVerificationEmail({ to: 'ada@example.com', otp: '482910' }),
+      buildPasswordResetEmail({ to: 'ada@example.com', otp: '739154' }),
+      buildChangeEmailVerificationEmail({ to: 'new@example.com', otp: '615028' }),
     ]);
 
     expect(verify.html).toContain('lang="zh-CN"');
-    expect(verify.html).toContain('rgb(24,24,27)');
     expect(verify.html).toContain('482910');
+    expect(verify.html).toContain('user-select:all');
     expect(verify.html).toContain('系统自动发送，请勿直接回复');
+    expect(verify.html).not.toContain('<a ');
+    expect(verify.html).not.toContain('href=');
+    expect(verify.html).not.toContain(env.APP_URL);
     expect(verify.html).not.toContain('验证令牌：');
     expect(verify.text).toContain('482910');
-    expect(verify.text).toContain('验证令牌：vt_sample_token_123456');
+    expect(verify.text).not.toContain('http://');
+    expect(verify.text).not.toContain('https://');
+    expect(verify.text).not.toContain('验证令牌：');
     expect(reset.subject).toContain('重置');
     expect(reset.text).toContain('739154');
     expect(change.subject).toContain('确认');
