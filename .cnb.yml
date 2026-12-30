@@ -21,7 +21,7 @@ $:
               --platform linux/amd64,linux/arm64 \
               --build-arg APP_VERSION="${VERSION}" \
               --cache-from type=registry,ref="${REGISTRY}:cache" \
-              --cache-to type=registry,ref="${REGISTRY}:cache,mode=max,image-manifest=true,oci-mediatypes=true" \
+              --cache-to type=registry,ref="${REGISTRY}:cache,mode=min,image-manifest=true,oci-mediatypes=true" \
               -t "${REGISTRY}:latest" \
               -t "${REGISTRY}:${VERSION}" \
               --push .
