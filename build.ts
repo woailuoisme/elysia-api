@@ -12,7 +12,7 @@ const result = await Bun.build({
   plugins: [aot('./src/app.ts', { target: 'bun' })],
   compile: {
     outfile: './dist/server',
-    aot: true,
+    // aot: true,
     trim: true,
     autoloadDotenv: false,
     autoloadBunfig: false,
