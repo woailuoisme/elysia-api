@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY package.json bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
-    bun install --production --frozen-lockfile --ignore-scripts
+    bun install --frozen-lockfile --ignore-scripts
 
 COPY tsconfig.json build.ts ./
 COPY src ./src
