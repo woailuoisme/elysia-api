@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { reset } from 'drizzle-seed';
 import { chunk } from 'es-toolkit';
 import type { Database } from '@/db';
-import { CREDENTIAL_PROVIDER_ID, accounts } from '@/db/schema/auth';
+import { accounts, CREDENTIAL_PROVIDER_ID } from '@/db/schema/auth';
 import { users } from '@/db/schema/users';
 import { generateUuidV7 } from '@/lib/crypto';
 import { hashPassword } from '@/lib/password';

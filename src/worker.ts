@@ -5,13 +5,13 @@ import { cleanupVerificationTokens } from '@/features/shared/auth/service';
 import { getAppLogger } from '@/lib/logger';
 import { maskEmail } from '@/lib/mailer';
 import {
+  closeQueues,
+  createQueueConnection,
   JOB_NAMES,
   type MaintenanceJobData,
   QUEUE_NAMES,
-  type SendEmailJobData,
-  closeQueues,
-  createQueueConnection,
   registerMaintenanceSchedulers,
+  type SendEmailJobData,
 } from '@/lib/queue';
 import { closeRedis } from '@/lib/redis';
 import { registerShutdownHandlers } from '@/lib/shutdown';

@@ -3,7 +3,7 @@ import { env } from '@/config/env';
 import { closeDatabase, pingDatabase } from '@/db';
 import { admin } from '@/features/admin';
 import { client } from '@/features/client';
-import { type HealthDeps, createSystem } from '@/features/system';
+import { createSystem, type HealthDeps } from '@/features/system';
 import { type IdempotencyStore } from '@/lib/idempotency';
 import { closeQueues } from '@/lib/queue';
 import { type RateLimitStore } from '@/lib/rate-limit';

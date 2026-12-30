@@ -5,12 +5,12 @@ pre-commit:
   commands:
     lint:
       glob: '*.{ts,tsx,mts,cts,js,mjs,cjs}'
-      run: bun x oxlint --type-aware --fix {staged_files} && bun x oxfmt {staged_files}
+      run: bun lint --fix {staged_files} && bun fmt {staged_files}
       stage_fixed: true
 
     fmt:
-      glob: '*.{json,jsonc}'
-      run: bun x oxfmt --no-error-on-unmatched-pattern {staged_files}
+      glob: '*.{json,jsonc,toml}'
+      run: bun fmt --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
 
     markdown:
@@ -18,8 +18,8 @@ pre-commit:
       run: bun x rumdl check {staged_files}
 
     type-check:
-      glob: '*.{ts,tsx}'
-      run: bun run typecheck
+      glob: '*.{ts,tsx,mts,cts}'
+      run: bun check
 
 commit-msg:
   commands:

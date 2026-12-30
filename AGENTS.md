@@ -1,6 +1,6 @@
 # elysia-api Conventions
 
-- **Runtime & Framework**: Bun (`^1.5`, `@types/bun@1.5.0`, native `bun:test` & `Bun.RedisClient`) + Elysia v2 (`2.0.0-rc.13`) + TypeScript 7 (`strict`, `moduleResolution: "bundler"`, `@/*` -> `./src/*`).
+- **Runtime & Framework**: Bun (`^1.5`, `@types/bun@1.5.0`, native `bun:test`, `Bun.SQL`, `Bun.RedisClient`, `bun fmt`/`lint`/`check`) + Elysia v2 (`2.0.0-rc.13`) + TypeScript 7 (`strict`, `moduleResolution: "bundler"`, `@/*` -> `./src/*`).
 - **Validation**:
   - Primary: native Elysia `t` (`typebox` 1.x) + `drizzle-orm/typebox`.
   - Complex cross-field checks: `zod` v4 (`z.strictObject(...)`, `.refine({ error })`), mapped via `mapJsonSchema: { zod: z.toJSONSchema }` in `@elysia/openapi`.
@@ -11,4 +11,4 @@
 - **API Contract**: Follow [API.md](API.md) — flat `{ code, message }` errors (`422` includes `errors` without leaking raw input values), `{ items, meta }` only on paginated lists, `204` empty bodies, UUIDv7 IDs, 3-state `PATCH`, strict header-only `Authorization: Bearer` tokens (no `?access_token=`).
 - **Auth**: Do not install `@elysia/bearer` (broken `elysia/dist/types` subpath in `2.0.0-rc.0` + unconditional query token extraction) and do not pass `schema` to `@elysia/jwt` under `disallowCodeGenerationFromStrings: true` (triggers `exact-mirror` `EvalError`); validate claims with `isValidPayload()`.
 - **Local Services**: Use the host Docker `backend` network containers (`postgres:5432`, `valkey:6379`, `garage:3900` region `garage` path-style, `mailpit:1025`/`8025`, `otel-collector:4318`). Keep `.env` and `.env.production` untracked.
-- **Quality Gates**: Run `bun run check` (`fmt:check`, `lint`, `typecheck`, `test`) and `bun run build` after changes.
+- **Quality Gates**: Run `bun run verify` (`bun fmt --check`, `bun lint`, `bun check`, `bun test`) and `bun run build` after changes.

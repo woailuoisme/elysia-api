@@ -7,11 +7,11 @@ import {
   Hr,
   Html,
   Link,
+  pixelBasedPreset,
   Preview,
   Section,
   Tailwind,
   Text,
-  pixelBasedPreset,
 } from 'react-email';
 import { AUTH_TOKEN } from '@/constants';
 

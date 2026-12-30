@@ -1,13 +1,13 @@
 import {
-  type LogLevel,
-  type LogRecord,
-  type Logger,
-  type Sink,
   configureSync,
   getAnsiColorFormatter,
   getConsoleSink,
   getLogger,
   jsonLinesFormatter,
+  type Logger,
+  type LogLevel,
+  type LogRecord,
+  type Sink,
 } from '@logtape/logtape';
 import { redactByField } from '@logtape/redaction';
 import { format } from 'date-fns';

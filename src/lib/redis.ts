@@ -23,7 +23,7 @@ export function getRedis(): Bun.RedisClient {
       ...REDIS_CLIENT_OPTIONS,
       enableOfflineQueue: false,
     });
-    // oxlint-disable-next-line unicorn/prefer-add-event-listener -- Bun.RedisClient exposes onclose only
+    // eslint-disable-next-line unicorn/prefer-add-event-listener -- Bun.RedisClient exposes onclose only
     client.onclose = (error) => {
       if (redisInstance === client) {
         log.warn('Redis client closed', { err: error });

@@ -1,4 +1,4 @@
-import { type JobsOptions, Queue, type QueueOptions, createBunRedisClient } from 'bullmq';
+import { createBunRedisClient, type JobsOptions, Queue, type QueueOptions } from 'bullmq';
 import { inAotBuild } from 'elysia';
 import { env } from '@/config/env';
 import { getAppLogger } from '@/lib/logger';

@@ -39,7 +39,7 @@ function failureKey(scope: VerificationPurpose, email: string): string {
 export class RedisOtpGuard implements OtpGuard {
   async allowSend(scope: VerificationPurpose, email: string): Promise<boolean> {
     const redis = await ensureRedisConnected();
-    const reply = await redis.send('SET', [
+    const reply: unknown = await redis.send('SET', [
       cooldownKey(scope, email),
       '1',
       'NX',
@@ -51,7 +51,7 @@ export class RedisOtpGuard implements OtpGuard {
 
   async recordFailure(scope: VerificationPurpose, email: string): Promise<boolean> {
     const redis = await ensureRedisConnected();
-    const locked = await redis.send('EVAL', [
+    const locked: unknown = await redis.send('EVAL', [
       FAIL_ATTEMPT_LUA,
       1,
       failureKey(scope, email),

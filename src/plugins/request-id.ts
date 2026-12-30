@@ -1,6 +1,6 @@
 import { Elysia } from 'elysia';
 import { round } from 'es-toolkit';
-import { REQUEST_ID_HEADER, isObservabilityExempt } from '@/constants';
+import { isObservabilityExempt, REQUEST_ID_HEADER } from '@/constants';
 import { generateUuidV7 } from '@/lib/crypto';
 import { createRequestLogger } from '@/lib/logger';
 import { resolveResponseStatus } from '@/lib/request';

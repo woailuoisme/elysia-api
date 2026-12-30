@@ -1,0 +1,33 @@
+[fmt]
+useTabs = false
+tabWidth = 2
+printWidth = 120
+singleQuote = true
+semi = true
+trailingComma = "all"
+sortPackageJson = true
+ignorePatterns = ["coverage", "database/migrations/**", "dist", "node_modules", "**/*.md"]
+
+[fmt.sortImports]
+newlinesBetween = false
+
+[lint]
+typeAware = true
+ignorePatterns = ["coverage", "database/migrations/**", "dist", "node_modules"]
+
+[lint.categories]
+correctness = "error"
+suspicious = "warn"
+perf = "warn"
+
+[lint.rules]
+curly = "error"
+eqeqeq = ["error", "smart"]
+"no-console" = "error"
+"import/no-cycle" = "warn"
+"@typescript-eslint/no-deprecated" = "error"
+"@typescript-eslint/no-unsafe-type-assertion" = "off"
+
+[[lint.overrides]]
+files = ["*.test.ts", "*.spec.ts", "test/**"]
+rules = { "no-console" = "off", "@typescript-eslint/require-await" = "off", "vitest/require-mock-type-parameters" = "off" }

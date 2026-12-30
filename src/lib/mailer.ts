@@ -1,4 +1,4 @@
-import { type Transporter, createTransport } from 'nodemailer';
+import { createTransport, type Transporter } from 'nodemailer';
 import type { ReactElement } from 'react';
 import { render } from 'react-email';
 import { Resend } from 'resend';

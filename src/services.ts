@@ -2,10 +2,10 @@ import { isTest } from '@/config/env';
 import { getDb } from '@/db';
 import { type AdminUsersLister, createDrizzleAdminUsersLister } from '@/features/admin/users/repository';
 import { type AuthRepository, createDrizzleAuthRepository } from '@/features/shared/auth/repository';
-import { type MailMessage, type Mailer, createMailer } from '@/lib/mailer';
-import { type OtpGuard, RedisOtpGuard, createMemoryOtpGuard } from '@/lib/otp-guard';
-import { type EnqueueEmailOptions, enqueueEmail } from '@/lib/queue';
-import { type StorageService, createStorageService } from '@/lib/storage';
+import { createMailer, type Mailer, type MailMessage } from '@/lib/mailer';
+import { createMemoryOtpGuard, type OtpGuard, RedisOtpGuard } from '@/lib/otp-guard';
+import { enqueueEmail, type EnqueueEmailOptions } from '@/lib/queue';
+import { createStorageService, type StorageService } from '@/lib/storage';
 
 export type EmailDispatcher = (message: MailMessage, options?: EnqueueEmailOptions) => Promise<void>;
 

@@ -1,4 +1,4 @@
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { migrate } from 'drizzle-orm/bun-sql/migrator';
 import { getDb } from '@/db';
 import { getAppLogger } from '@/lib/logger';
 

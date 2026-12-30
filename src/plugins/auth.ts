@@ -3,7 +3,7 @@ import { Elysia } from 'elysia';
 import { env } from '@/config/env';
 import { UUID_REGEX } from '@/constants';
 import { USER_ROLES, type UserRole, type UserStatus } from '@/db/schema/users';
-import { type Permission, assertPermission, isAdminRole } from '@/lib/authz';
+import { assertPermission, isAdminRole, type Permission } from '@/lib/authz';
 import { sha256Hex } from '@/lib/crypto';
 import { ForbiddenError, InvalidTokenError, UnauthorizedError } from '@/lib/errors';
 import { extractBearerToken } from '@/lib/request';

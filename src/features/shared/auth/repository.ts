@@ -1,13 +1,13 @@
-import { type SQL, and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { Database } from '@/db';
 import { isPgUniqueViolation } from '@/db/errors';
 import {
+  accounts,
   CREDENTIAL_PROVIDER_ID,
   type SessionRow,
+  sessions,
   type VerificationPurpose,
   type VerificationRow,
-  accounts,
-  sessions,
   verifications,
 } from '@/db/schema/auth';
 import {
@@ -16,8 +16,8 @@ import {
   type PublicUserRow,
   type UserRole,
   type UserRow,
-  type UserStatus,
   users,
+  type UserStatus,
 } from '@/db/schema/users';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError } from '@/lib/errors';
@@ -390,8 +390,8 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
         total = 0,
       ): Promise<number> => {
         const ids = db.select({ id: table.id }).from(table).where(whereClause).limit(CLEANUP_BATCH_SIZE);
-        const deleted = await db.delete(table).where(inArray(table.id, ids));
-        const count = deleted.rowCount ?? 0;
+        const deleted = await db.delete(table).where(inArray(table.id, ids)).returning({ id: table.id });
+        const count = deleted.length;
         return count < CLEANUP_BATCH_SIZE ? total + count : deleteInBatches(table, whereClause, total + count);
       };
       const [deletedSessions, deletedTokens] = await Promise.all([

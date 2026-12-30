@@ -22,7 +22,7 @@ function buildTestApp() {
           { additionalProperties: false },
         ),
       },
-      ({ body }) => body,
+      ({ body }): unknown => body,
     )
     .post(
       '/validate-zod',
@@ -197,7 +197,7 @@ describe('error handling', () => {
           code: z.string().min(4),
         }),
       },
-      ({ body }) => body,
+      ({ body }): unknown => body,
     );
     await docApp.modules;
     const specRes = await docApp.handle('http://localhost/openapi.json');

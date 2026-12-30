@@ -1,5 +1,5 @@
 import { camelCase, constantCase, kebabCase, pascalCase, snakeCase } from 'es-toolkit';
-import pluralize from 'pluralize';
+import { plural, singular } from 'pluralize';
 
 export const SCAFFOLD_SCOPES = ['admin', 'client'] as const;
 export type ScaffoldScope = (typeof SCAFFOLD_SCOPES)[number];
@@ -42,8 +42,8 @@ export function buildResourceNames(
   }
 
   const scope = parseScaffoldScope(scopeInput);
-  const pluralForm = pluralize.plural(cleaned);
-  const singularForm = pluralize.singular(cleaned);
+  const pluralForm = plural(cleaned);
+  const singularForm = singular(cleaned);
   const pluralKebab = kebabCase(pluralForm);
   const pluralCamel = camelCase(pluralForm);
   const singularPascal = pascalCase(singularForm);

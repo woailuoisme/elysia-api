@@ -4,16 +4,16 @@ import { ERROR_CODES, IDEMPOTENCY_DEFAULTS } from '@/constants';
 import { generateUuidV7, sha256Hex } from '@/lib/crypto';
 import { toErrorBody } from '@/lib/errors';
 import {
-  type IdempotencyStore,
-  RedisIdempotencyStore,
   buildIdempotencyKeys,
   filterReplayableHeaders,
+  type IdempotencyStore,
   isIdempotencyExcluded,
   isNullBodyStatus,
   isValidIdempotencyKey,
+  RedisIdempotencyStore,
 } from '@/lib/idempotency';
 import { getAppLogger } from '@/lib/logger';
-import { type ServerWithRequestIp, extractBearerToken, getClientIp } from '@/lib/request';
+import { extractBearerToken, getClientIp, type ServerWithRequestIp } from '@/lib/request';
 import { getRequestId } from '@/plugins/request-id';
 
 const log = getAppLogger('idempotency');
@@ -57,7 +57,9 @@ async function serializeResponse(
   }
 
   if (payload instanceof ElysiaStatus) {
-    status = payload.status;
+    if (typeof payload.status === 'number') {
+      status = payload.status;
+    }
     if (payload.headers) {
       for (const [k, v] of Object.entries(payload.headers)) {
         headers.set(k, v);

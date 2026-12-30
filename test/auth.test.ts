@@ -306,10 +306,14 @@ describe('auth lifecycle', () => {
     expect(getClientIp(spoofed, { requestIP: () => ({ address: '10.0.0.1' }) }, false)).toBe('10.0.0.1');
     expect(getClientIp(spoofed, { requestIP: () => ({ address: '10.0.0.1' }) }, true)).toBe('1.2.3.4');
 
-    // PostgreSQL 23505 检测（直层与 cause 嵌套）
-    expect(isPgUniqueViolation({ code: '23505' })).toBe(true);
-    expect(isPgUniqueViolation({ cause: { code: '23505' } })).toBe(true);
-    expect(isPgUniqueViolation({ code: '22P02' })).toBe(false);
+    // PostgreSQL 23505 检测（Bun.SQL errno，直层与 cause 嵌套，含约束名匹配）
+    expect(isPgUniqueViolation({ errno: '23505' })).toBe(true);
+    expect(isPgUniqueViolation({ cause: { errno: '23505' } })).toBe(true);
+    expect(isPgUniqueViolation({ cause: { errno: '23505', constraint: 'user_email_key' } }, 'user_email_key')).toBe(
+      true,
+    );
+    expect(isPgUniqueViolation({ cause: { errno: '23505', constraint: 'other_key' } }, 'user_email_key')).toBe(false);
+    expect(isPgUniqueViolation({ errno: '22P02' })).toBe(false);
 
     // 并发删除用户后执行 setUserPasswordAndRevoke 应抛出 NotFoundError（404）而非静默成功
     await expect(setUserPasswordAndRevoke('019572d4-a6c8-78b1-8cf0-281b94c032a1', 'NewPass123!')).rejects.toThrow(

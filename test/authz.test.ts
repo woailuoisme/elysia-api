@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { PERMISSIONS, assertPermission, getPermissionsForRole, hasPermission, isAdminRole } from '@/lib/authz';
+import { assertPermission, getPermissionsForRole, hasPermission, isAdminRole, PERMISSIONS } from '@/lib/authz';
 import { ForbiddenError } from '@/lib/errors';
 
 describe('authz static RBAC matrix', () => {

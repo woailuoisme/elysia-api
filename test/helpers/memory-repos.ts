@@ -10,7 +10,7 @@ import type { AdminUsersLister } from '@/features/admin/users/repository';
 import type { AuthRepository } from '@/features/shared/auth/repository';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError } from '@/lib/errors';
-import type { MailMessage, Mailer } from '@/lib/mailer';
+import type { Mailer, MailMessage } from '@/lib/mailer';
 
 function cloneMap<K, V extends object>(source: Map<K, V>): Map<K, V> {
   const copy = new Map<K, V>();

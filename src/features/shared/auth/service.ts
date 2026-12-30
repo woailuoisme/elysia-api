@@ -1,4 +1,3 @@
-import { randomBytes, randomInt } from 'node:crypto';
 import { utc } from '@date-fns/utc';
 import { addDays, addSeconds, isAfter } from 'date-fns';
 import { env } from '@/config/env';
@@ -117,11 +116,23 @@ export function extractClientMeta(
 }
 
 function generateOpaqueToken(): string {
-  return randomBytes(32).toString('base64url');
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return bytes.toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 function generateOtpCode(): string {
-  return String(randomInt(0, 10 ** AUTH_TOKEN.OTP_LENGTH)).padStart(AUTH_TOKEN.OTP_LENGTH, '0');
+  const max = 10 ** AUTH_TOKEN.OTP_LENGTH;
+  const limit = Math.floor(0x1_0000_0000 / max) * max;
+  if (limit <= 0) {
+    throw new RangeError('OTP_LENGTH must be between 1 and 9');
+  }
+  const buffer = new Uint32Array(1);
+  let value: number;
+  do {
+    crypto.getRandomValues(buffer);
+    value = buffer[0] ?? 0;
+  } while (value >= limit);
+  return String(value % max).padStart(AUTH_TOKEN.OTP_LENGTH, '0');
 }
 
 function hashOtp(identifier: VerificationPurpose, email: string, otp: string): string {

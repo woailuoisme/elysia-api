@@ -4,11 +4,11 @@ import { API_PREFIX, ERROR_CODES } from '@/constants';
 import { toErrorBody } from '@/lib/errors';
 import { getAppLogger } from '@/lib/logger';
 import {
-  type RateLimitStore,
-  RedisRateLimitStore,
   buildRateLimitHeaders,
   isAuthRateLimitPath,
   isRateLimitExempt,
+  type RateLimitStore,
+  RedisRateLimitStore,
 } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/request';
 import { getRequestId } from '@/plugins/request-id';

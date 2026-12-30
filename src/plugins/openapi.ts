@@ -167,7 +167,7 @@ function mergeRouteDetailParameters(operation: Record<string, unknown>, detailPa
   if (!Array.isArray(detailParameters) || detailParameters.length === 0) {
     return;
   }
-  const existing = Array.isArray(operation.parameters) ? [...operation.parameters] : [];
+  const existing: unknown[] = Array.isArray(operation.parameters) ? [...(operation.parameters as unknown[])] : [];
   for (const rawDoc of detailParameters) {
     if (!isRecord(rawDoc) || typeof rawDoc.name !== 'string' || typeof rawDoc.in !== 'string') {
       continue;
@@ -199,7 +199,8 @@ function postProcessOpenApiDocument(
 ): void {
   const detailByRoute = new Map<string, Record<string, unknown>>();
   for (const route of host.routes) {
-    const detail = route.hooks?.detail;
+    const hooks: unknown = route.hooks;
+    const detail: unknown = isRecord(hooks) ? hooks.detail : undefined;
     if (!isRecord(detail) || detail.hide) {
       continue;
     }

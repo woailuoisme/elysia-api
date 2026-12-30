@@ -40,7 +40,7 @@ export function extractBearerToken(headerValue: string | null): string | undefin
 /** 统一从 ElysiaStatus / Response / set.status 解析最终 HTTP 状态码 */
 export function resolveResponseStatus(responseValue: unknown, setStatus: unknown): number {
   if (responseValue instanceof ElysiaStatus) {
-    return responseValue.status;
+    return typeof responseValue.status === 'number' ? responseValue.status : 200;
   }
   if (responseValue instanceof Response) {
     return responseValue.status;

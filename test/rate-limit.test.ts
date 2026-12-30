@@ -2,10 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { Elysia } from 'elysia';
 import { ERROR_CODES } from '@/constants';
 import {
-  type RateLimitResult,
-  type RateLimitStore,
   computeRateLimitResult,
   isAuthRateLimitPath,
+  type RateLimitResult,
+  type RateLimitStore,
 } from '@/lib/rate-limit';
 import { createRateLimitPlugin } from '@/plugins/rate-limit';
 import { requestIdPlugin } from '@/plugins/request-id';

@@ -1,5 +1,5 @@
 import { Elysia } from 'elysia';
-import { type HealthDeps, createHealth } from './health';
+import { createHealth, type HealthDeps } from './health';
 
 export type { HealthDeps };
 

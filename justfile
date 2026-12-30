@@ -28,29 +28,29 @@ stop:
 # === 代码质量与测试 ===
 
 fmt:
-    bun run fmt
+    bun fmt
     bun x rumdl fmt .
 
 fmt-check:
-    bun run fmt:check
+    bun fmt --check
 
 lint:
-    bun run lint
+    bun lint
     bun x rumdl check .
 
 typecheck:
-    bun run typecheck
+    bun check
 
 test:
-    bun run test
+    NODE_ENV=test bun run test
 
 test-watch:
-    bun run test:watch
+    NODE_ENV=test bun run test:watch
 
 test-coverage:
-    bun run test:coverage
+    NODE_ENV=test bun run test:coverage
 
-check: fmt-check lint typecheck test
+verify: fmt-check lint typecheck test
 
 knip:
     bun run knip
