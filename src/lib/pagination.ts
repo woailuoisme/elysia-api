@@ -15,33 +15,40 @@ export interface PaginatedResponse<T> {
   meta: PaginationMeta;
 }
 
-export const PaginationQuerySchema = t.Object({
-  page: t.Optional(
-    t.Numeric({
-      minimum: 1,
-      maximum: PAGINATION_DEFAULTS.maxPage,
-      default: PAGINATION_DEFAULTS.page,
-    }),
-  ),
-  pageSize: t.Optional(
-    t.Numeric({
-      minimum: 1,
-      maximum: PAGINATION_DEFAULTS.maxPageSize,
-      default: PAGINATION_DEFAULTS.pageSize,
-    }),
-  ),
-});
+export const PaginationQuerySchema = t.Object(
+  {
+    page: t.Optional(
+      t.Numeric({
+        minimum: 1,
+        maximum: PAGINATION_DEFAULTS.maxPage,
+        default: PAGINATION_DEFAULTS.page,
+        description: '页码（从 1 开始）。',
+        examples: [1],
+      }),
+    ),
+    pageSize: t.Optional(
+      t.Numeric({
+        minimum: 1,
+        maximum: PAGINATION_DEFAULTS.maxPageSize,
+        default: PAGINATION_DEFAULTS.pageSize,
+        description: '每页记录数（最大 100）。',
+        examples: [20],
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
 
 export const PaginationMetaSchema = t.Object({
-  page: t.Integer({ minimum: 1 }),
-  pageSize: t.Integer({ minimum: 1 }),
-  total: t.Integer({ minimum: 0 }),
-  totalPages: t.Integer({ minimum: 0 }),
+  page: t.Integer({ minimum: 1, description: '当前页码。', examples: [1] }),
+  pageSize: t.Integer({ minimum: 1, description: '每页记录数。', examples: [20] }),
+  total: t.Integer({ minimum: 0, description: '总记录数。', examples: [42] }),
+  totalPages: t.Integer({ minimum: 0, description: '总页数（空列表为 0）。', examples: [3] }),
 });
 
 export function createPaginatedResponseSchema<T extends TSchema>(itemSchema: T) {
   return t.Object({
-    items: t.Array(itemSchema),
+    items: t.Array(itemSchema, { description: '当前页数据列表（空集合固定返回 []）。' }),
     meta: PaginationMetaSchema,
   });
 }

@@ -86,11 +86,12 @@ export function buildIdempotencyKeys(
   method: string,
   pathname: string,
   key: string,
+  fingerprint: string,
 ): {
   cacheKey: string;
   lockKey: string;
 } {
-  const base = `idem:${scope}:${method.toUpperCase()}:${pathname}:${key}`;
+  const base = `idem:${scope}:${method.toUpperCase()}:${pathname}:${fingerprint}:${key}`;
   return {
     cacheKey: `${base}:res`,
     lockKey: `${base}:lock`,

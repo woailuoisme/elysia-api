@@ -43,6 +43,18 @@ export async function executeSeed(rawCount: string | undefined): Promise<{ admin
   }
 }
 
+export async function executeSeedReset(count = 0): Promise<{ adminEmail: string; seededUsers: number }> {
+  const [{ closeDatabase, getDb }, { resetDatabaseAndSeed }] = await Promise.all([
+    import('@/db'),
+    import('../../database/seeders'),
+  ]);
+  try {
+    return await resetDatabaseAndSeed(getDb(), count);
+  } finally {
+    await closeDatabase();
+  }
+}
+
 export async function executeAdminCreate(
   raw: AdminAccountRawInput,
 ): Promise<{ created: boolean; email: string; role: AdminRole }> {

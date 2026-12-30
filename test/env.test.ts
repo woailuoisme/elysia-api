@@ -75,5 +75,7 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ TRUST_PROXY: 'maybe' })).toThrow(/Invalid boolean/u);
     expect(() => loadEnv({ PORT: 'abc' })).toThrow(/Invalid integer/u);
     expect(() => loadEnv({ APP_URL: 'not-a-url' })).toThrow(/valid URL/u);
+    expect(() => loadEnv({ APP_URL: 'javascript:alert(1)' })).toThrow(/http or https/u);
+    expect(() => loadEnv({ APP_URL: 'ftp://example.com' })).toThrow(/http or https/u);
   });
 });

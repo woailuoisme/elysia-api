@@ -1,36 +1,94 @@
 import { Elysia } from 'elysia';
+import { authPlugin } from '@/plugins/auth';
 import * as <%= it.pluralPascal %>Model from './model';
 import * as <%= it.pluralPascal %>Service from './service';
 
-export const <%= it.pluralCamel %> = new Elysia({ name: '<%= it.pluralKebab %>-routes', prefix: '<%= it.mountPath %>', tags: ['<%= it.label %>'] })
+export const <%= it.pluralCamel %> = new Elysia({
+  name: '<%= it.routeName %>',
+  prefix: '<%= it.mountPath %>',
+  tags: ['<%= it.label %>'],
+})
+  .use(authPlugin)
   .get(
     '/',
-    { query: <%= it.pluralPascal %>Model.ListGet.Query, response: <%= it.pluralPascal %>Model.ListGet.Response },
+    {
+      <%= it.authMacro %>,
+      query: <%= it.pluralPascal %>Model.ListGet.Query,
+      response: <%= it.pluralPascal %>Model.ListGet.Response,
+      detail: {
+        summary: '<%= it.label %>列表',
+        description: '按分页参数查询 <%= it.label %> 列表。',
+        responses: {
+          200: { description: '获取成功' },
+        },
+      },
+    },
     ({ query }) => <%= it.pluralPascal %>Service.list(query),
   )
   .get(
     '/:id',
-    { params: <%= it.pluralPascal %>Model.ByIdGet.Params, response: <%= it.pluralPascal %>Model.ByIdGet.Response },
+    {
+      <%= it.authMacro %>,
+      params: <%= it.pluralPascal %>Model.ByIdGet.Params,
+      response: <%= it.pluralPascal %>Model.ByIdGet.Response,
+      detail: {
+        summary: '<%= it.label %>详情',
+        description: '按主键查询单条 <%= it.label %> 记录。',
+        responses: {
+          200: { description: '获取成功' },
+        },
+      },
+    },
     ({ params }) => <%= it.pluralPascal %>Service.getById(params.id),
   )
   .post(
     '/',
     {
+      <%= it.authMacro %>,
       body: <%= it.pluralPascal %>Model.Post.Body,
       response: { 201: <%= it.pluralPascal %>Model.Post.Response },
+      detail: {
+        summary: '创建<%= it.label %>',
+        description: '新增一条 <%= it.label %> 记录。',
+        responses: {
+          201: { description: '创建成功' },
+        },
+      },
     },
     async ({ body, status }) => status(201, await <%= it.pluralPascal %>Service.create(body)),
   )
   .patch(
     '/:id',
     {
+      <%= it.authMacro %>,
       params: <%= it.pluralPascal %>Model.ByIdPatch.Params,
       body: <%= it.pluralPascal %>Model.ByIdPatch.Body,
       response: <%= it.pluralPascal %>Model.ByIdPatch.Response,
+      detail: {
+        summary: '更新<%= it.label %>',
+        description: '按三态 PATCH 语义局部更新指定 <%= it.label %> 记录。',
+        responses: {
+          200: { description: '更新成功' },
+        },
+      },
     },
     ({ params, body }) => <%= it.pluralPascal %>Service.update(params.id, body),
   )
-  .delete('/:id', { params: <%= it.pluralPascal %>Model.ByIdDelete.Params }, async ({ params, status }) => {
-    await <%= it.pluralPascal %>Service.remove(params.id);
-    return status(204);
-  });
+  .delete(
+    '/:id',
+    {
+      <%= it.authMacro %>,
+      params: <%= it.pluralPascal %>Model.ByIdDelete.Params,
+      detail: {
+        summary: '删除<%= it.label %>',
+        description: '按主键删除指定 <%= it.label %> 记录。',
+        responses: {
+          204: { description: '已删除' },
+        },
+      },
+    },
+    async ({ params, status }) => {
+      await <%= it.pluralPascal %>Service.remove(params.id);
+      return status(204);
+    },
+  );

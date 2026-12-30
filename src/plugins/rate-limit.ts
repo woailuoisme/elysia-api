@@ -1,6 +1,6 @@
 import { Elysia } from 'elysia';
 import { env } from '@/config/env';
-import { API_PREFIX, ERROR_CODES, REQUEST_ID_HEADER } from '@/constants';
+import { API_PREFIX, ERROR_CODES } from '@/constants';
 import { toErrorBody } from '@/lib/errors';
 import { getAppLogger } from '@/lib/logger';
 import {
@@ -50,10 +50,7 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}) {
     seed: `${windowMs}:${max}:${authMax}:${trustProxy ? '1' : '0'}`,
   }).onRequest(async ({ request, set, server, status }) => {
     const { pathname } = new URL(request.url);
-    if (!pathname.startsWith(`${API_PREFIX}/`) && pathname !== API_PREFIX) {
-      return undefined;
-    }
-    if (isRateLimitExempt(pathname)) {
+    if (!pathname.startsWith(`${API_PREFIX}/`) || isRateLimitExempt(pathname)) {
       return undefined;
     }
 
@@ -72,13 +69,11 @@ export function createRateLimitPlugin(options: RateLimitPluginOptions = {}) {
 
       if (!result.allowed) {
         set.headers['retry-after'] = String(result.retryAfterSeconds);
-        set.headers[REQUEST_ID_HEADER] = getRequestId(request);
         return status(429, toErrorBody(ERROR_CODES.RATE_LIMITED, 'Too many requests'));
       }
       return undefined;
     } catch (error) {
       log.error('Rate limiter store unavailable', { err: error, requestId: getRequestId(request), path: pathname });
-      set.headers[REQUEST_ID_HEADER] = getRequestId(request);
       return status(503, toErrorBody(ERROR_CODES.SERVICE_UNAVAILABLE, 'Rate limit service unavailable'));
     }
   });

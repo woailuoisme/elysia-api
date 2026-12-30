@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { boolean, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { BadRequestError } from '@/lib/errors';
-import { buildDrizzleOrderBy, buildDrizzleWhere, parseQueryString, pickSparseFields } from '@/lib/query-builder';
+import { buildDrizzleOrderBy, buildDrizzleWhere, parseQueryString } from '@/lib/query-builder';
 
 const usersTable = pgTable('users', {
   id: uuid('id').primaryKey(),
@@ -61,14 +61,23 @@ describe('query-builder', () => {
   it('applies default deterministic sort when sort is omitted', () => {
     const parsed = parseQueryString('', config);
     expect(parsed.sorts).toEqual([{ field: 'createdAt', direction: 'desc' }]);
+    expect(parseQueryString('https://api.example.com/v1/admin/users/export', config).filters).toEqual([]);
   });
 
   it('rejects include, unknown filter, unknown sort, invalid enum, and unknown field with 400', () => {
     expect(() => parseQueryString('?include=roles', config)).toThrow(BadRequestError);
     expect(() => parseQueryString('?filter[unknown]=1', config)).toThrow(BadRequestError);
+    expect(() => parseQueryString('?filter[constructor]=1', config)).toThrow(BadRequestError);
     expect(() => parseQueryString('?filter[role]=owner', config)).toThrow(BadRequestError);
     expect(() => parseQueryString('?sort=password', config)).toThrow(BadRequestError);
+    expect(() => parseQueryString('?sort=toString', config)).toThrow(BadRequestError);
     expect(() => parseQueryString('?fields[users]=id,passwordHash', config)).toThrow(BadRequestError);
+    expect(() => parseQueryString('?fields[users]=__proto__', config)).toThrow(BadRequestError);
+    expect(() => parseQueryString('?unexpected=1', config)).toThrow(BadRequestError);
+    expect(() => parseQueryString(`?search=${'a'.repeat(101)}`, config)).toThrow(BadRequestError);
+    expect(() =>
+      parseQueryString(`?filter[name]=${Array.from({ length: 51 }, (_, i) => `v${i}`).join(',')}`, config),
+    ).toThrow(BadRequestError);
   });
 
   it('rejects invalid date/boolean values and multi-value date ranges when building conditions', () => {
@@ -100,11 +109,5 @@ describe('query-builder', () => {
     expect(() => parseQueryString('?filter[id]=not-a-uuid', config)).toThrow(BadRequestError);
     const validUuid = parseQueryString('?filter[id]=019572d4-a6c8-78b1-8cf0-281b94c032a1', config);
     expect(buildDrizzleWhere(validUuid, config)).toBeDefined();
-  });
-
-  it('projects sparse fields safely', () => {
-    const row = { id: '1', name: 'Ada', role: 'admin', extra: 'hidden' };
-    expect(pickSparseFields(row, ['id', 'name'])).toEqual({ id: '1', name: 'Ada' });
-    expect(pickSparseFields(row)).toEqual(row);
   });
 });

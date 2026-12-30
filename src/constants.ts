@@ -54,16 +54,24 @@ export const IDEMPOTENCY_DEFAULTS = {
 export const HEALTH_PROBES = new Set(['/livez', '/readyz']);
 const NO_CONTENT_BROWSER_PATHS = new Set(['/favicon.ico']);
 
-export const RATE_LIMIT_EXEMPT_PATHS = new Set([
-  '/',
-  ...HEALTH_PROBES,
-  ...NO_CONTENT_BROWSER_PATHS,
-  '/openapi.json',
-  '/docs',
-  `${API_PREFIX}/webhooks`,
-]);
+export const RATE_LIMIT_EXEMPT_PATHS = new Set([`${API_PREFIX}/webhooks`]);
 
-export const RATE_LIMIT_AUTH_PREFIXES = AUTH_PREFIXES;
+// 严格限流仅覆盖凭证校验与发信端点，避免误限 get-session / list-sessions / admin/auth/me 等只读请求
+export const RATE_LIMIT_AUTH_PREFIXES = [
+  `${API_PREFIX}/auth/sign-up/`,
+  `${API_PREFIX}/auth/sign-in/`,
+  `${API_PREFIX}/auth/refresh-token`,
+  `${API_PREFIX}/auth/change-email`,
+  `${API_PREFIX}/auth/change-password`,
+  `${API_PREFIX}/auth/verify-email`,
+  `${API_PREFIX}/auth/send-verification-email`,
+  `${API_PREFIX}/auth/request-password-reset`,
+  `${API_PREFIX}/auth/reset-password`,
+  `${API_PREFIX}/auth/delete-user`,
+  `${API_PREFIX}/admin/auth/sign-in/`,
+  `${API_PREFIX}/admin/auth/refresh-token`,
+  `${API_PREFIX}/admin/auth/password`,
+] as const;
 
 /** 判断请求是否跳过访问日志、Server-Timing 与 OpenTelemetry 追踪（/favicon.ico 仅豁免预期的 GET/HEAD 204） */
 export function isObservabilityExempt(request: Request, statusCode?: number, parsedPathname?: string): boolean {
@@ -82,6 +90,10 @@ export const REQUEST_ID_HEADER = 'x-request-id';
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// 与 Zod 4 z.email() 对齐（要求至少 2 位 TLD，拒绝 a@b 与 a@b.c），消除注册与 OTP 校验规则漂移
+export const EMAIL_REGEX =
+  /^(?:[A-Za-z0-9_+'-]+\.)*[A-Za-z0-9_+'-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
+
 export const AUTH_TOKEN = {
   OTP_LENGTH: 6,
   OTP_TTL_SECONDS: 600,
@@ -89,14 +101,6 @@ export const AUTH_TOKEN = {
   VERIFY_TOKEN_TTL_SECONDS: 86_400,
 } as const;
 
-export const FILE = {
-  DEFAULT_NAME: 'upload',
-  DEFAULT_MIME_TYPE: 'application/octet-stream',
-  MAX_FILENAME_LENGTH: 120,
-} as const;
-
 export const EXCEL = {
   XLSX_MIME_TYPE: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  CSV_MIME_TYPE: 'text/csv; charset=utf-8',
-  DEFAULT_MAX_FILE_BYTES: 10 * 1024 * 1024,
 } as const;

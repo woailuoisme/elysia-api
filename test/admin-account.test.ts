@@ -50,7 +50,7 @@ describe('admin account & CLI validation', () => {
     expect(created.input.role).toBe('admin');
 
     // 模拟并发唯一索引冲突（23505 -> ConflictError），验证返回 { created: false }
-    authStore.repo.createUser = mock(async () => {
+    authStore.repo.createUserWithCredential = mock(async () => {
       throw new ConflictError('An account with this email already exists');
     });
     const duplicate = await createAdminAccount(

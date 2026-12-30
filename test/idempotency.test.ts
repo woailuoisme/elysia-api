@@ -223,4 +223,51 @@ describe('idempotency plugin', () => {
     await store.releaseLock('shared-lock', 'owner-a');
     expect(store.locks.has('shared-lock')).toBe(false);
   });
+
+  it('releases lock immediately on handler error and separates cache by query/body fingerprint', async () => {
+    const store = createMemoryIdempotencyStore();
+    let calls = 0;
+    const app = new Elysia()
+      .use(requestIdPlugin)
+      .use(createIdempotencyPlugin({ store, resolveScope: () => 'u1' }))
+      .post('/v1/orders', ({ body }) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error('transient');
+        }
+        return { calls, body };
+      });
+
+    const failed = await app.handle(
+      new Request('http://localhost/v1/orders', {
+        method: 'POST',
+        headers: { 'idempotency-key': VALID_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ sku: 'A' }),
+      }),
+    );
+    expect(failed.status).toBe(500);
+    expect(store.locks.size).toBe(0);
+
+    // 相同 key + body 重试不再返回 409
+    const retried = await app.handle(
+      new Request('http://localhost/v1/orders', {
+        method: 'POST',
+        headers: { 'idempotency-key': VALID_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ sku: 'A' }),
+      }),
+    );
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual({ calls: 2, body: { sku: 'A' } });
+
+    // 相同 key 但不同 body 不应误回放旧响应
+    const different = await app.handle(
+      new Request('http://localhost/v1/orders', {
+        method: 'POST',
+        headers: { 'idempotency-key': VALID_KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ sku: 'B' }),
+      }),
+    );
+    expect(different.status).toBe(200);
+    expect(await different.json()).toEqual({ calls: 3, body: { sku: 'B' } });
+  });
 });

@@ -33,6 +33,21 @@ function validateAndFormatDefault(kind: FieldKind, def: string, token: string): 
   return `default('${def.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}')`;
 }
 
+function drizzleColumnBase(columnName: string, kind: FieldKind): string {
+  switch (kind) {
+    case 'int':
+      return `integer('${columnName}')`;
+    case 'boolean':
+      return `boolean('${columnName}')`;
+    case 'timestamp':
+      return `timestamp('${columnName}', { withTimezone: true })`;
+    case 'uuid':
+      return `uuid('${columnName}')`;
+    default:
+      return `text('${columnName}')`;
+  }
+}
+
 function toDrizzleDef(
   columnName: string,
   kind: FieldKind,
@@ -41,17 +56,7 @@ function toDrizzleDef(
   def: string | undefined,
   token: string,
 ): string {
-  const base =
-    kind === 'int'
-      ? `integer('${columnName}')`
-      : kind === 'boolean'
-        ? `boolean('${columnName}')`
-        : kind === 'timestamp'
-          ? `timestamp('${columnName}', { withTimezone: true })`
-          : kind === 'uuid'
-            ? `uuid('${columnName}')`
-            : `text('${columnName}')`;
-  const parts = [base];
+  const parts = [drizzleColumnBase(columnName, kind)];
   if (required) {
     parts.push('notNull()');
   }
@@ -99,7 +104,9 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
     const typeWithFlag = eqIndex >= 0 ? remainder.slice(0, eqIndex).trim() : remainder;
     const hasRequiredFlag = typeWithFlag.endsWith('!');
     const hasOptionalFlag = typeWithFlag.endsWith('?');
-    const kind = typeWithFlag.replace(/[!?]$/u, '').toLowerCase() as FieldKind;
+    const kind = (
+      hasRequiredFlag || hasOptionalFlag ? typeWithFlag.slice(0, -1) : typeWithFlag
+    ).toLowerCase() as FieldKind;
 
     if (!VALID_KINDS.has(kind)) {
       throw new Error(`Unsupported field type "${kind}" in "${token}". Supported: ${[...VALID_KINDS].join(', ')}`);

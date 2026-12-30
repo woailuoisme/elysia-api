@@ -22,11 +22,6 @@ services:
     container_name: elysia-api
     ports:
       - '127.0.0.1:3151:3151'
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 512M
 
   worker:
     <<: *app

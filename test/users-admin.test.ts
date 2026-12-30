@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { createApp } from '@/app';
+import { generateUuidV7 } from '@/lib/crypto';
+import { hashPassword } from '@/lib/password';
+import { configureServices, resetServices } from '@/services';
+import { createMemoryAuthStore, createMemoryMailer } from './helpers/memory-repos';
+
+async function setupSeededApp() {
+  const authStore = createMemoryAuthStore();
+  const mailer = createMemoryMailer();
+
+  const now = new Date();
+  const superAdmin = await authStore.repo.createUserWithCredential(
+    {
+      id: generateUuidV7(),
+      email: 'super@example.com',
+      name: 'Super',
+      image: null,
+      role: 'superadmin',
+      status: 'active',
+      emailVerifiedAt: now,
+      sessionVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+    await hashPassword('SuperPass123!'),
+  );
+  const admin = await authStore.repo.createUserWithCredential(
+    {
+      id: generateUuidV7(),
+      email: 'admin@example.com',
+      name: 'Admin',
+      image: null,
+      role: 'admin',
+      status: 'active',
+      emailVerifiedAt: now,
+      sessionVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+    await hashPassword('AdminPass123!'),
+  );
+  const regular = await authStore.repo.createUserWithCredential(
+    {
+      id: generateUuidV7(),
+      email: 'user@example.com',
+      name: 'User',
+      image: null,
+      bio: 'initial bio',
+      role: 'user',
+      status: 'active',
+      emailVerifiedAt: now,
+      sessionVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    },
+    await hashPassword('UserPass123!'),
+  );
+
+  configureServices({
+    authRepo: authStore.repo,
+    adminUsersLister: authStore.lister,
+    mailer,
+  });
+  const app = createApp({
+    rateLimitEnabled: false,
+  });
+  await app.modules;
+
+  const login = async (email: string, password: string, adminPortal = false): Promise<string> => {
+    const path = adminPortal ? '/v1/admin/auth/sign-in/email' : '/v1/auth/sign-in/email';
+    const res = await app.handle(
+      new Request(`http://localhost${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { accessToken: string }).accessToken;
+  };
+
+  return { app, authStore, superAdmin, admin, regular, login };
+}
+
+describe('users and admin features', () => {
+  afterEach(() => {
+    resetServices();
+  });
+
+  it('supports 3-state PATCH semantics on /v1/users/me', async () => {
+    const { app, authStore, login } = await setupSeededApp();
+    const token = await login('user@example.com', 'UserPass123!');
+
+    // 仅更新 name，缺省 bio 保持原值
+    const p1 = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: 'Ada' }),
+      }),
+    );
+    expect(p1.status).toBe(200);
+    expect(await p1.json()).toMatchObject({ name: 'Ada', bio: 'initial bio' });
+
+    // 显式传 bio: null 置空，同时支持设置与清空 image
+    const p2 = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bio: null, image: 'https://cdn.example.com/ada.png' }),
+      }),
+    );
+    expect(p2.status).toBe(200);
+    expect(await p2.json()).toMatchObject({
+      name: 'Ada',
+      bio: null,
+      image: 'https://cdn.example.com/ada.png',
+    });
+
+    const pImageClear = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ image: null }),
+      }),
+    );
+    expect(pImageClear.status).toBe(200);
+    expect(await pImageClear.json()).toMatchObject({ name: 'Ada', bio: null, image: null });
+
+    // 多余未知字段与纯空白姓名均被严格模式拒绝 422
+    const p3 = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ role: 'superadmin' }),
+      }),
+    );
+    expect(p3.status).toBe(422);
+
+    const blankNameRes = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: '   ' }),
+      }),
+    );
+    expect(blankNameRes.status).toBe(422);
+
+    // 禁用用户执行 PATCH /v1/users/me 返回 404（原子 requireActive 条件）
+    const meUser = await authStore.repo.findUserByEmail('user@example.com');
+    if (meUser) {
+      await authStore.repo.updateUser(meUser.id, { status: 'disabled' });
+    }
+    const disabledPatch = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: 'Ghost' }),
+      }),
+    );
+    expect(disabledPatch.status).toBe(404);
+  });
+
+  it('handles admin listing, query-builder, excel export, permission checks, and live revocation', async () => {
+    const { app, superAdmin, admin, regular, login } = await setupSeededApp();
+    const adminToken = await login('admin@example.com', 'AdminPass123!', true);
+    const superToken = await login('super@example.com', 'SuperPass123!', true);
+
+    // admin 创建用户 + 重置用户密码
+    const createRes = await app.handle(
+      new Request('http://localhost/v1/admin/users', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ email: 'newuser@example.com', password: 'InitPassword123!', name: 'New User' }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    const createdUser = (await createRes.json()) as { id: string };
+
+    const resetPwRes = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${createdUser.id}/password`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ newPassword: 'ResetPassword456!' }),
+      }),
+    );
+    expect(resetPwRes.status).toBe(204);
+
+    // admin 自身 /me、/refresh-token、/password 与 /sign-out（登出后原 JWT 立即失效）
+    const adminLoginAgain = await app.handle(
+      new Request('http://localhost/v1/admin/auth/sign-in/email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@example.com', password: 'AdminPass123!' }),
+      }),
+    );
+    expect(adminLoginAgain.status).toBe(200);
+    const adminSession = (await adminLoginAgain.json()) as { accessToken: string; refreshToken: string };
+
+    const adminMeRes = await app.handle(
+      new Request('http://localhost/v1/admin/auth/me', {
+        headers: { authorization: `Bearer ${adminSession.accessToken}` },
+      }),
+    );
+    expect(adminMeRes.status).toBe(200);
+
+    const adminRefreshRes = await app.handle(
+      new Request('http://localhost/v1/admin/auth/refresh-token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: adminSession.refreshToken }),
+      }),
+    );
+    expect(adminRefreshRes.status).toBe(200);
+    const adminRotated = (await adminRefreshRes.json()) as { accessToken: string; refreshToken: string };
+
+    const adminSignOutRes = await app.handle(
+      new Request('http://localhost/v1/admin/auth/sign-out', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${adminRotated.accessToken}` },
+      }),
+    );
+    expect(adminSignOutRes.status).toBe(204);
+
+    const adminAfterSignOut = await app.handle(
+      new Request('http://localhost/v1/admin/auth/me', {
+        headers: { authorization: `Bearer ${adminRotated.accessToken}` },
+      }),
+    );
+    expect(adminAfterSignOut.status).toBe(401);
+
+    // 非管理员 refresh token 发送到管理端 refresh-token 应返回 403 且不清空其客户端会话
+    const regularLogin = await app.handle(
+      new Request('http://localhost/v1/auth/sign-in/email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'user@example.com', password: 'UserPass123!' }),
+      }),
+    );
+    const regularSession = (await regularLogin.json()) as { accessToken: string; refreshToken: string };
+    const wrongPortalRefresh = await app.handle(
+      new Request('http://localhost/v1/admin/auth/refresh-token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: regularSession.refreshToken }),
+      }),
+    );
+    expect(wrongPortalRefresh.status).toBe(403);
+    const regularRefreshStillOk = await app.handle(
+      new Request('http://localhost/v1/auth/refresh-token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: regularSession.refreshToken }),
+      }),
+    );
+    expect(regularRefreshStillOk.status).toBe(200);
+
+    // 列表 + filter + sparse fields
+    const listRes = await app.handle(
+      new Request('http://localhost/v1/admin/users?filter[role]=user&fields[users]=id,email&page=1&pageSize=10', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { items: Array<Record<string, unknown>>; meta: { total: number } };
+    expect(listBody.meta.total).toBe(2);
+    expect(Object.keys(listBody.items[0]!).toSorted()).toEqual(['email', 'id']);
+
+    // 非法分页参数由 Elysia 原生校验返回 422
+    const badPageRes = await app.handle(
+      new Request('http://localhost/v1/admin/users?page=0', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(badPageRes.status).toBe(422);
+
+    // include 参数必须返回 400
+    const incRes = await app.handle(
+      new Request('http://localhost/v1/admin/users?include=roles', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(incRes.status).toBe(400);
+
+    // Excel 导出
+    const exportRes = await app.handle(
+      new Request('http://localhost/v1/admin/users/export', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('content-type')).toContain('spreadsheetml.sheet');
+    expect((await exportRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
+    // 普通 admin 无 users:delete 权限 → 403
+    const forbiddenDel = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${regular.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(forbiddenDel.status).toBe(403);
+
+    // 非法 UUID :id 与邮箱唯一冲突
+    const badIdRes = await app.handle(
+      new Request('http://localhost/v1/admin/users/not-a-uuid', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(badIdRes.status).toBe(422);
+
+    const conflictEmailRes = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${regular.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ email: admin.email }),
+      }),
+    );
+    expect(conflictEmailRes.status).toBe(409);
+
+    // 唯一活跃 superadmin 不能降级自身 → 403
+    const soleSuperDemote = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${superAdmin.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${superToken}` },
+        body: JSON.stringify({ role: 'admin' }),
+      }),
+    );
+    expect(soleSuperDemote.status).toBe(403);
+
+    // 管理员改邮箱必须重置 emailVerifiedAt 为 null
+    const adminEmailChange = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${regular.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${superToken}` },
+        body: JSON.stringify({ email: 'regular.renamed@example.com' }),
+      }),
+    );
+    expect(adminEmailChange.status).toBe(200);
+    expect(((await adminEmailChange.json()) as { emailVerifiedAt: string | null }).emailVerifiedAt).toBeNull();
+
+    // superadmin 降级 admin → 原 admin accessToken 立即失效（实时查库）
+    const demoteRes = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${admin.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${superToken}` },
+        body: JSON.stringify({ role: 'user' }),
+      }),
+    );
+    expect(demoteRes.status).toBe(200);
+
+    const revokedRes = await app.handle(
+      new Request('http://localhost/v1/admin/users', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(revokedRes.status).toBe(401);
+
+    // superadmin 删除普通用户 → 204
+    const delRes = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${regular.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${superToken}` },
+      }),
+    );
+    expect(delRes.status).toBe(204);
+  });
+});

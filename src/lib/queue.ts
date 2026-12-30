@@ -3,6 +3,7 @@ import { inAotBuild } from 'elysia';
 import { env } from '@/config/env';
 import { getAppLogger } from '@/lib/logger';
 import type { MailMessage } from '@/lib/mailer';
+import { REDIS_CLIENT_OPTIONS } from '@/lib/redis';
 
 const log = getAppLogger('queue');
 
@@ -46,11 +47,7 @@ export function createQueueConnection() {
   if (inAotBuild()) {
     throw new Error('BullMQ Redis connection must not be initialized during AOT build');
   }
-  const client = new Bun.RedisClient(env.REDIS_URL, {
-    connectionTimeout: 5000,
-    autoReconnect: true,
-    maxRetries: 10,
-  });
+  const client = new Bun.RedisClient(env.REDIS_URL, REDIS_CLIENT_OPTIONS);
   return createBunRedisClient(client, { lazyConnect: true });
 }
 

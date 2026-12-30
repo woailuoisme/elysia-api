@@ -5,14 +5,6 @@ import { isObservabilityExempt } from '@/constants';
 
 export { getCurrentSpan };
 
-function shouldTraceRequest(request: Request): boolean {
-  return !isObservabilityExempt(request);
-}
-
-/**
- * 轻量 OpenTelemetry 集成：不直接依赖 @opentelemetry/* 子包，
- * 通过标准环境变量交由 @elysia/opentelemetry 内置 NodeSDK 原生创建 OTLP Proto exporter。
- */
 export function createTelemetryPlugin() {
   if (!env.OTEL_ENABLED || !env.OTEL_EXPORTER_OTLP_ENDPOINT || inAotBuild()) {
     return new Elysia({ name: 'telemetry-noop' });
@@ -24,7 +16,7 @@ export function createTelemetryPlugin() {
 
   return opentelemetry({
     serviceName: env.OTEL_SERVICE_NAME,
-    checkIfShouldTrace: shouldTraceRequest,
+    checkIfShouldTrace: (request) => !isObservabilityExempt(request),
     recordBody: false,
     headersToSpanAttributes: {
       request: ['x-request-id'],

@@ -5,6 +5,12 @@ import { getAppLogger } from '@/lib/logger';
 
 const log = getAppLogger('redis');
 
+export const REDIS_CLIENT_OPTIONS = {
+  connectionTimeout: 5000,
+  autoReconnect: true,
+  maxRetries: 10,
+} as const;
+
 let redisInstance: Bun.RedisClient | undefined;
 let connectPromise: Promise<Bun.RedisClient> | undefined;
 
@@ -14,9 +20,7 @@ export function getRedis(): Bun.RedisClient {
   }
   if (!redisInstance) {
     const client = new Bun.RedisClient(env.REDIS_URL, {
-      connectionTimeout: 5000,
-      autoReconnect: true,
-      maxRetries: 10,
+      ...REDIS_CLIENT_OPTIONS,
       enableOfflineQueue: false,
     });
     // oxlint-disable-next-line unicorn/prefer-add-event-listener -- Bun.RedisClient exposes onclose only

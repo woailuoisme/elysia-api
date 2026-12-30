@@ -61,10 +61,7 @@ export class RedisRateLimitStore implements RateLimitStore {
 }
 
 export function isRateLimitExempt(pathname: string): boolean {
-  if (RATE_LIMIT_EXEMPT_PATHS.has(pathname)) {
-    return true;
-  }
-  return pathname.startsWith('/docs/');
+  return RATE_LIMIT_EXEMPT_PATHS.has(pathname);
 }
 
 export function isAuthRateLimitPath(pathname: string): boolean {

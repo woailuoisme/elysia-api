@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/lib/authz/index.ts", "src/lib/excel/index.ts"],
   "project": ["src/**/*.{ts,tsx}", "cli/**/*.ts", "database/**/*.ts", "test/**/*.ts"],
+  "ignoreDependencies": ["@react-email/ui"],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
     "src/app.ts": ["types"],

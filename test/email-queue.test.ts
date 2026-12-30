@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { env } from '@/config/env';
-import { maskEmail } from '@/lib/mailer';
+import {
+  buildChangeEmailVerificationEmail,
+  buildPasswordResetEmail,
+  buildVerificationEmail,
+  maskEmail,
+} from '@/lib/mailer';
 import {
   DEFAULT_JOB_OPTIONS,
   JOB_NAMES,
@@ -25,6 +30,36 @@ describe('mailer, queue, and worker', () => {
   it('masks email addresses safely for logs', () => {
     expect(maskEmail('ada@example.com')).toBe('a***@example.com');
     expect(maskEmail('invalid')).toBe('***');
+  });
+
+  it('renders React Email templates into HTML and plain text with Chinese copy', async () => {
+    const [verify, reset, change] = await Promise.all([
+      buildVerificationEmail({ to: 'ada@example.com', name: '林徽因', token: 'vt_sample_token_123456', otp: '482910' }),
+      buildPasswordResetEmail({
+        to: 'ada@example.com',
+        name: '林徽因',
+        token: 'rt_sample_token_123456',
+        otp: '739154',
+      }),
+      buildChangeEmailVerificationEmail({
+        to: 'new@example.com',
+        name: '林徽因',
+        token: 'ct_sample_token_123456',
+        otp: '615028',
+      }),
+    ]);
+
+    expect(verify.html).toContain('lang="zh-CN"');
+    expect(verify.html).toContain('rgb(24,24,27)');
+    expect(verify.html).toContain('482910');
+    expect(verify.html).toContain('系统自动发送，请勿直接回复');
+    expect(verify.html).not.toContain('验证令牌：');
+    expect(verify.text).toContain('482910');
+    expect(verify.text).toContain('验证令牌：vt_sample_token_123456');
+    expect(reset.subject).toContain('重置');
+    expect(reset.text).toContain('739154');
+    expect(change.subject).toContain('确认');
+    expect(change.text).toContain('615028');
   });
 
   it('validates queue options and delayed job options strictly', () => {
@@ -84,7 +119,7 @@ describe('mailer, queue, and worker', () => {
   it('compensates token records on final attempt and UnrecoverableError (finishedOn)', async () => {
     const authStore = createMemoryAuthStore();
     const deleteSpy = mock(async () => {});
-    authStore.repo.deleteVerificationTokensByIds = deleteSpy;
+    authStore.repo.deleteVerificationsByIds = deleteSpy;
     configureServices({ authRepo: authStore.repo });
 
     const message = { to: 'a@example.com', subject: 'hi', text: 'hi', html: '<p>hi</p>' };
@@ -125,21 +160,22 @@ describe('mailer, queue, and worker', () => {
   it('cleans up expired auth records on maintenance job', async () => {
     const authStore = createMemoryAuthStore();
     const now = new Date();
-    await authStore.repo.createVerificationTokens([
+    await authStore.repo.createVerifications([
       {
         id: 'expired-tok',
         userId: 'u1',
-        purpose: 'verify_email',
-        tokenHash: 'hash-1',
+        identifier: 'verify_email',
+        value: 'hash-1',
         expiresAt: new Date(now.getTime() - 10_000),
+        createdAt: new Date(now.getTime() - 20_000),
       },
     ]);
     configureServices({ authRepo: authStore.repo });
 
     await processMaintenanceJob('unknown-job');
-    expect(authStore.tokensByHash.size).toBe(1);
+    expect(authStore.verificationsByValue.size).toBe(1);
 
     await processMaintenanceJob(JOB_NAMES.CLEANUP_EXPIRED_AUTH);
-    expect(authStore.tokensByHash.size).toBe(0);
+    expect(authStore.verificationsByValue.size).toBe(0);
   });
 });

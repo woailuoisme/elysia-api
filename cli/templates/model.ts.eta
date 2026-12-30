@@ -8,12 +8,15 @@ import { t, type UnwrapModels, type UnwrapSchema } from 'elysia';
 import { type <%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from '@/lib/pagination';
 
-const isoDateTime = () => t.String({ format: 'date-time' });
+const isoDateTime = () => t.String({ format: 'date-time', description: 'UTC ISO 8601 时间戳。' });
+const idSchema = (schema: Parameters<typeof t.String>[0]) => t.String({ ...schema, description: '资源主键（UUIDv7）。' });
 <% if (hasTextField) { %>
-const nonEmptyText = (schema: Parameters<typeof t.String>[0]) => t.String({ ...schema, minLength: 1, pattern: '\\S' });
+const nonEmptyText = (schema: Parameters<typeof t.String>[0]) =>
+  t.String({ ...schema, minLength: 1, pattern: '\\S', description: '非空文本字段。' });
 <% } %>
 
 export const <%= it.singularPascal %>Schema = createSelectSchema(<%= it.tableExport %>, {
+  id: idSchema,
 <% for (const field of refinedFields) { %>
   <%= field.name %>: <%= field.kind === 'timestamp' ? 'isoDateTime' : 'nonEmptyText' %>,
 <% } %>
@@ -40,7 +43,7 @@ export function to<%= it.singularPascal %>(row: <%= it.modelName %>): <%= it.sin
     id: row.id,
 <% for (const field of it.fields) { %>
 <% if (field.kind === 'timestamp') { %>
-    <%= field.name %>: row.<%= field.name %> instanceof Date ? row.<%= field.name %>.toISOString() : row.<%= field.name %>,
+    <%= field.name %>: row.<%= field.name %><%= field.required ? '.toISOString()' : '?.toISOString() ?? null' %>,
 <% } else { %>
     <%= field.name %>: row.<%= field.name %>,
 <% } %>

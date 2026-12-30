@@ -1,7 +1,7 @@
 import { type Job, Worker } from 'bullmq';
 import { env } from '@/config/env';
 import { closeDatabase } from '@/db';
-import { cleanupVerificationTokens } from '@/features/auth/service';
+import { cleanupVerificationTokens } from '@/features/shared/auth/service';
 import { getAppLogger } from '@/lib/logger';
 import { maskEmail } from '@/lib/mailer';
 import {
@@ -19,7 +19,7 @@ import { getServices } from '@/services';
 
 const log = getAppLogger('worker');
 
-export function getMaxAttempts(job: Pick<Job, 'opts'>): number {
+function getMaxAttempts(job: Pick<Job, 'opts'>): number {
   return job.opts.attempts ?? 1;
 }
 

@@ -42,7 +42,6 @@ const EnvSchema = Type.Object({
   RATE_LIMIT_AUTH_MAX: Type.Integer({ minimum: 1 }),
   IDEMPOTENCY_TTL_SECONDS: Type.Integer({ minimum: 1 }),
   BODY_MAX_BYTES: Type.Integer({ minimum: 1024 }),
-  MEDIA_MAX_FILE_SIZE: Type.Integer({ minimum: 1024 }),
   S3_ENDPOINT: Type.String(),
   S3_REGION: Type.String({ minLength: 1 }),
   S3_BUCKET: Type.String(),
@@ -95,6 +94,18 @@ export interface LoadEnvOptions {
   inAot?: boolean;
 }
 
+function checkUrl(field: string, raw: string): void {
+  if (!URL.canParse(raw)) {
+    throw new Error(`Invalid environment configuration:\n/${field}: must be a valid URL`);
+  }
+  if (field === 'APP_URL') {
+    const { protocol } = new URL(raw);
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      throw new Error(`Invalid environment configuration:\n/${field}: must use http or https protocol`);
+    }
+  }
+}
+
 export function loadEnv(
   source: Record<string, string | undefined> = process.env,
   options: LoadEnvOptions = {},
@@ -144,7 +155,6 @@ export function loadEnv(
     RATE_LIMIT_AUTH_MAX: parseIntEnv(source.RATE_LIMIT_AUTH_MAX, 10, 'RATE_LIMIT_AUTH_MAX'),
     IDEMPOTENCY_TTL_SECONDS: parseIntEnv(source.IDEMPOTENCY_TTL_SECONDS, 1800, 'IDEMPOTENCY_TTL_SECONDS'),
     BODY_MAX_BYTES: parseIntEnv(source.BODY_MAX_BYTES, 1024 * 1024, 'BODY_MAX_BYTES'),
-    MEDIA_MAX_FILE_SIZE: parseIntEnv(source.MEDIA_MAX_FILE_SIZE, 20 * 1024 * 1024, 'MEDIA_MAX_FILE_SIZE'),
     S3_ENDPOINT: source.S3_ENDPOINT?.trim() ?? (prod ? '' : 'http://localhost:3900'),
     S3_REGION: source.S3_REGION?.trim() || 'garage',
     S3_BUCKET: source.S3_BUCKET?.trim() ?? '',
@@ -173,22 +183,18 @@ export function loadEnv(
     throw new Error(`Invalid environment configuration:\n${issues.join('\n')}`);
   }
 
-  if (prod && typeof candidate.JWT_ACCESS_SECRET === 'string' && candidate.JWT_ACCESS_SECRET.length < 32) {
+  if (prod && candidate.JWT_ACCESS_SECRET.length < 32) {
     throw new Error('JWT_ACCESS_SECRET must be at least 32 characters in production');
   }
 
   const urlFields = ['APP_URL', 'DB_URL', 'REDIS_URL'] as const;
   const optionalUrlFields = ['S3_ENDPOINT', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'S3_PUBLIC_BASE_URL'] as const;
-  for (const field of [...urlFields, ...optionalUrlFields]) {
-    const raw = candidate[field];
-    if (typeof raw !== 'string') {
-      continue;
-    }
-    if (raw.length === 0 && (optionalUrlFields as readonly string[]).includes(field)) {
-      continue;
-    }
-    if (!URL.canParse(raw)) {
-      throw new Error(`Invalid environment configuration:\n/${field}: must be a valid URL`);
+  for (const field of urlFields) {
+    checkUrl(field, candidate[field]);
+  }
+  for (const field of optionalUrlFields) {
+    if (candidate[field].length > 0) {
+      checkUrl(field, candidate[field]);
     }
   }
 

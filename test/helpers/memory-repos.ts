@@ -1,21 +1,53 @@
-import type { RefreshSessionRow, VerificationPurpose, VerificationTokenRow } from '@/db/schema/auth';
-import type { MediaRow } from '@/db/schema/media';
+import {
+  type AccountRow,
+  CREDENTIAL_PROVIDER_ID,
+  type SessionRow,
+  type VerificationPurpose,
+  type VerificationRow,
+} from '@/db/schema/auth';
 import type { PublicUserRow, UserRow } from '@/db/schema/users';
-import type { AdminUsersLister } from '@/features/admin/repository';
-import type { AuthRepository } from '@/features/auth/repository';
-import type { MediaRepository } from '@/features/media/repository';
+import type { AdminUsersLister } from '@/features/admin/users/repository';
+import type { AuthRepository } from '@/features/shared/auth/repository';
+import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError } from '@/lib/errors';
 import type { MailMessage, Mailer } from '@/lib/mailer';
-import type { StorageService } from '@/lib/storage';
+
+function cloneMap<K, V extends object>(source: Map<K, V>): Map<K, V> {
+  const copy = new Map<K, V>();
+  for (const [k, v] of source.entries()) {
+    copy.set(k, Object.assign({}, v));
+  }
+  return copy;
+}
+
+function restoreMap<K, V>(target: Map<K, V>, snapshot: Map<K, V>): void {
+  target.clear();
+  for (const [k, v] of snapshot.entries()) {
+    target.set(k, v);
+  }
+}
 
 export function createMemoryAuthStore() {
   const usersById = new Map<string, UserRow>();
-  const sessionsByHash = new Map<string, RefreshSessionRow>();
-  const tokensByHash = new Map<string, VerificationTokenRow>();
+  const accountsByUserId = new Map<string, AccountRow>();
+  const sessionsByHash = new Map<string, SessionRow>();
+  const verificationsByValue = new Map<string, VerificationRow>();
 
   const repo: AuthRepository = {
     async withTransaction(fn) {
-      return fn(repo);
+      const snapUsers = cloneMap(usersById);
+      const snapAccounts = cloneMap(accountsByUserId);
+      const snapSessions = cloneMap(sessionsByHash);
+      const snapVerifications = cloneMap(verificationsByValue);
+      try {
+        return await fn(repo);
+      } catch (error) {
+        restoreMap(usersById, snapUsers);
+        restoreMap(accountsByUserId, snapAccounts);
+        restoreMap(sessionsByHash, snapSessions);
+        restoreMap(verificationsByValue, snapVerifications);
+        throw error;
+      }
     },
     async findUserByEmail(email) {
       for (const user of usersById.values()) {
@@ -25,39 +57,114 @@ export function createMemoryAuthStore() {
       }
       return null;
     },
+    async findUserWithCredentialByEmail(email) {
+      for (const user of usersById.values()) {
+        if (user.email === email) {
+          const passwordHash = accountsByUserId.get(user.id)?.password;
+          return passwordHash ? { user: { ...user }, passwordHash } : null;
+        }
+      }
+      return null;
+    },
+    async findCredentialPasswordByUserId(userId) {
+      return accountsByUserId.get(userId)?.password ?? null;
+    },
     async findUserById(id) {
-      const rows = usersById.get(id);
-      return rows ? { ...rows } : null;
+      const row = usersById.get(id);
+      return row ? { ...row } : null;
+    },
+    async lockUserById(id) {
+      const row = usersById.get(id);
+      return row ? { ...row } : null;
     },
     async findPublicUserById(id) {
       const user = usersById.get(id);
       if (!user) {
         return null;
       }
-      const { passwordHash: _, sessionVersion: __, ...publicRow } = user;
+      const { sessionVersion: _, ...publicRow } = user;
       return publicRow;
     },
-    async createUser(input) {
+    async findLiveAdminSession(userId, sessionId, now) {
+      const user = usersById.get(userId);
+      if (!user) {
+        return null;
+      }
+      for (const session of sessionsByHash.values()) {
+        if (
+          session.id === sessionId &&
+          session.userId === userId &&
+          !session.revokedAt &&
+          session.expiresAt.getTime() > now.getTime()
+        ) {
+          return {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            status: user.status,
+            sessionVersion: user.sessionVersion,
+          };
+        }
+      }
+      return null;
+    },
+    async lockSuperadminGuard() {},
+    async countActiveSuperadmins() {
+      let count = 0;
+      for (const user of usersById.values()) {
+        if (user.role === 'superadmin' && user.status === 'active') {
+          count += 1;
+        }
+      }
+      return count;
+    },
+    async createUserWithCredential(input, passwordHash) {
       for (const existing of usersById.values()) {
         if (existing.email === input.email) {
           throw new ConflictError('An account with this email already exists');
         }
       }
+      const now = input.createdAt ?? new Date();
       const row: UserRow = {
         id: input.id,
         email: input.email,
-        passwordHash: input.passwordHash,
         name: input.name,
+        image: input.image ?? null,
         bio: input.bio ?? null,
         role: input.role ?? 'user',
         status: input.status ?? 'active',
         emailVerifiedAt: input.emailVerifiedAt ?? null,
         sessionVersion: input.sessionVersion ?? 1,
-        createdAt: input.createdAt ?? new Date(),
-        updatedAt: input.updatedAt ?? new Date(),
+        createdAt: now,
+        updatedAt: input.updatedAt ?? now,
+      };
+      const accountRow: AccountRow = {
+        id: generateUuidV7(),
+        userId: row.id,
+        accountId: row.id,
+        providerId: CREDENTIAL_PROVIDER_ID,
+        accessToken: null,
+        refreshToken: null,
+        idToken: null,
+        accessTokenExpiresAt: null,
+        refreshTokenExpiresAt: null,
+        scope: null,
+        password: passwordHash,
+        createdAt: now,
+        updatedAt: now,
       };
       usersById.set(row.id, row);
+      accountsByUserId.set(row.id, accountRow);
       return { ...row };
+    },
+    async updateCredentialPassword(userId, passwordHash, expectedPasswordHash) {
+      const account = accountsByUserId.get(userId);
+      if (!account || (expectedPasswordHash !== undefined && account.password !== expectedPasswordHash)) {
+        return false;
+      }
+      accountsByUserId.set(userId, { ...account, password: passwordHash, updatedAt: new Date() });
+      return true;
     },
     async updateUser(id, patch, options) {
       const existing = usersById.get(id);
@@ -74,12 +181,12 @@ export function createMemoryAuthStore() {
       const next: UserRow = {
         ...existing,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.image !== undefined ? { image: patch.image } : {}),
         ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
         ...(patch.email !== undefined ? { email: patch.email } : {}),
         ...(patch.role !== undefined ? { role: patch.role } : {}),
         ...(patch.status !== undefined ? { status: patch.status } : {}),
         ...(patch.emailVerifiedAt !== undefined ? { emailVerifiedAt: patch.emailVerifiedAt } : {}),
-        ...(patch.passwordHash !== undefined ? { passwordHash: patch.passwordHash } : {}),
         sessionVersion: patch.bumpSessionVersion ? existing.sessionVersion + 1 : existing.sessionVersion,
         updatedAt: new Date(),
       };
@@ -87,74 +194,128 @@ export function createMemoryAuthStore() {
       return { ...next };
     },
     async deleteUser(id) {
-      return usersById.delete(id);
+      const deleted = usersById.delete(id);
+      if (deleted) {
+        accountsByUserId.delete(id);
+        for (const [hash, session] of sessionsByHash.entries()) {
+          if (session.userId === id) {
+            sessionsByHash.delete(hash);
+          }
+        }
+        for (const [value, verification] of verificationsByValue.entries()) {
+          if (verification.userId === id) {
+            verificationsByValue.delete(value);
+          }
+        }
+      }
+      return deleted;
     },
-    async createRefreshSession(input) {
-      const row: RefreshSessionRow = {
+    async createSession(input) {
+      const row: SessionRow = {
         ...input,
         revokedAt: null,
-        createdAt: new Date(),
+        updatedAt: input.createdAt,
       };
       sessionsByHash.set(row.tokenHash, row);
       return { ...row };
     },
-    async findRefreshSessionWithUserByHash(tokenHash) {
+    async findSessionByHash(tokenHash) {
       const session = sessionsByHash.get(tokenHash);
-      if (!session) {
-        return null;
-      }
-      const user = usersById.get(session.userId);
-      if (!user) {
-        return null;
-      }
-      return { session: { ...session }, user: { ...user } };
+      return session ? { ...session } : null;
     },
-    async revokeRefreshSessionByHash(tokenHash, revokedAt, userId) {
+    async listActiveSessions(userId, now) {
+      return [...sessionsByHash.values()]
+        .filter((s) => s.userId === userId && !s.revokedAt && s.expiresAt.getTime() > now.getTime())
+        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+        .slice(0, 100)
+        .map((s) => Object.assign({}, s));
+    },
+    async revokeSessionById(id, userId, revokedAt) {
+      for (const row of sessionsByHash.values()) {
+        if (row.id === id && row.userId === userId && !row.revokedAt) {
+          row.revokedAt = revokedAt;
+          row.updatedAt = revokedAt;
+          return true;
+        }
+      }
+      return false;
+    },
+    async revokeSessionByHash(tokenHash, revokedAt, userId) {
       const row = sessionsByHash.get(tokenHash);
-      if (row && !row.revokedAt && (userId === undefined || row.userId === userId)) {
+      if (row && !row.revokedAt && row.userId === userId) {
         row.revokedAt = revokedAt;
+        row.updatedAt = revokedAt;
         return true;
       }
       return false;
     },
-    async revokeAllUserSessions(userId, revokedAt) {
+    async revokeAllUserSessions(userId, revokedAt, excludeSessionId) {
       for (const row of sessionsByHash.values()) {
-        if (row.userId === userId && !row.revokedAt) {
+        if (row.userId === userId && !row.revokedAt && row.id !== excludeSessionId) {
           row.revokedAt = revokedAt;
+          row.updatedAt = revokedAt;
         }
       }
     },
-    async createVerificationTokens(inputs) {
+    async createVerifications(inputs) {
       return inputs.map((input) => {
-        const row: VerificationTokenRow = {
-          ...input,
+        const row: VerificationRow = {
+          id: input.id,
+          userId: input.userId,
+          identifier: input.identifier,
+          value: input.value,
+          target: input.target ?? null,
+          expiresAt: input.expiresAt,
           usedAt: null,
-          createdAt: new Date(),
+          createdAt: input.createdAt,
+          updatedAt: input.createdAt,
         };
-        tokensByHash.set(row.tokenHash, row);
+        verificationsByValue.set(row.value, row);
         return { ...row };
       });
     },
-    async consumeVerificationToken(tokenHash, purpose: VerificationPurpose, now) {
-      const row = tokensByHash.get(tokenHash);
-      if (!row || row.purpose !== purpose || row.usedAt || row.expiresAt.getTime() <= now.getTime()) {
-        return null;
+    async findUserIdByAnyVerification(entries) {
+      for (const entry of entries) {
+        const row = verificationsByValue.get(entry.value);
+        if (row && row.identifier === entry.identifier) {
+          return row.userId;
+        }
       }
-      row.usedAt = now;
-      return { ...row };
+      return null;
     },
-    async invalidateUserVerificationTokens(userId, purpose, usedAt) {
-      for (const row of tokensByHash.values()) {
-        if (row.userId === userId && row.purpose === purpose && !row.usedAt) {
+    async consumeAnyVerification(entries, now) {
+      for (const entry of entries) {
+        const row = verificationsByValue.get(entry.value);
+        if (row && row.identifier === entry.identifier && !row.usedAt && row.expiresAt.getTime() > now.getTime()) {
+          row.usedAt = now;
+          row.updatedAt = now;
+          return { ...row };
+        }
+      }
+      return null;
+    },
+    async invalidateUserVerifications(userId, identifiers: readonly VerificationPurpose[], usedAt) {
+      const idSet = new Set(identifiers);
+      for (const row of verificationsByValue.values()) {
+        if (row.userId === userId && idSet.has(row.identifier) && !row.usedAt) {
           row.usedAt = usedAt;
+          row.updatedAt = usedAt;
         }
       }
     },
-    async deleteVerificationTokensByIds(ids) {
+    async invalidateActiveVerificationsByTarget(identifier, target, usedAt) {
+      for (const row of verificationsByValue.values()) {
+        if (row.identifier === identifier && row.target === target && !row.usedAt) {
+          row.usedAt = usedAt;
+          row.updatedAt = usedAt;
+        }
+      }
+    },
+    async deleteVerificationsByIds(ids) {
       const idSet = new Set(ids);
-      for (const [key, row] of tokensByHash.entries()) {
+      for (const [key, row] of verificationsByValue.entries()) {
         if (idSet.has(row.id)) {
-          tokensByHash.delete(key);
+          verificationsByValue.delete(key);
         }
       }
     },
@@ -162,14 +323,14 @@ export function createMemoryAuthStore() {
       let sessions = 0;
       let tokens = 0;
       for (const [k, s] of sessionsByHash.entries()) {
-        if (s.expiresAt < now || s.revokedAt) {
+        if (s.expiresAt < now) {
           sessionsByHash.delete(k);
           sessions += 1;
         }
       }
-      for (const [k, t] of tokensByHash.entries()) {
+      for (const [k, t] of verificationsByValue.entries()) {
         if (t.expiresAt < now || t.usedAt) {
-          tokensByHash.delete(k);
+          verificationsByValue.delete(k);
           tokens += 1;
         }
       }
@@ -178,7 +339,7 @@ export function createMemoryAuthStore() {
   };
 
   const lister: AdminUsersLister = {
-    async list({ parsed, limit, offset }) {
+    async list({ parsed, limit, offset, skipCount }) {
       let list = [...usersById.values()];
       for (const filter of parsed.filters) {
         list = list.filter((u) => {
@@ -223,47 +384,18 @@ export function createMemoryAuthStore() {
           return String(av ?? '').localeCompare(String(bv ?? '')) * dir;
         });
       }
+      const sliced = list.slice(offset, offset + limit).map((u): PublicUserRow => {
+        const { sessionVersion: _, ...publicRow } = u;
+        return publicRow;
+      });
       return {
-        rows: list.slice(offset, offset + limit).map((u): PublicUserRow => {
-          const { passwordHash: _, sessionVersion: __, ...publicRow } = u;
-          return publicRow;
-        }),
-        total: list.length,
+        rows: sliced,
+        total: skipCount ? sliced.length : list.length,
       };
     },
   };
 
-  return { repo, lister, usersById, sessionsByHash, tokensByHash };
-}
-
-export function createMemoryMediaRepo(): MediaRepository {
-  const rows = new Map<string, MediaRow>();
-  return {
-    async create(input) {
-      const row: MediaRow = {
-        ...input,
-        createdAt: input.createdAt ?? new Date(),
-      };
-      rows.set(row.id, row);
-      return { ...row };
-    },
-    async findById(id) {
-      const row = rows.get(id);
-      return row ? { ...row } : null;
-    },
-    async list({ ownerId, limit, offset }) {
-      const filtered = [...rows.values()]
-        .filter((row) => (ownerId ? row.ownerId === ownerId : true))
-        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-      return {
-        rows: filtered.slice(offset, offset + limit).map((r) => Object.assign({}, r)),
-        total: filtered.length,
-      };
-    },
-    async delete(id) {
-      return rows.delete(id);
-    },
-  };
+  return { repo, lister, usersById, accountsByUserId, sessionsByHash, verificationsByValue };
 }
 
 export function createMemoryMailer(): Mailer & { sent: MailMessage[] } {
@@ -272,37 +404,6 @@ export function createMemoryMailer(): Mailer & { sent: MailMessage[] } {
     sent,
     async send(message) {
       sent.push(message);
-    },
-  };
-}
-
-export function createMemoryStorage(): StorageService & {
-  objects: Map<string, { contentType: string; size: number }>;
-} {
-  const objects = new Map<string, { contentType: string; size: number }>();
-  return {
-    bucket: 'test-bucket',
-    objects,
-    async putObject(input) {
-      const size =
-        input.body instanceof Blob
-          ? input.body.size
-          : input.body instanceof ArrayBuffer
-            ? input.body.byteLength
-            : input.body.byteLength;
-      objects.set(input.key, { contentType: input.contentType, size });
-    },
-    async deleteObject(key) {
-      objects.delete(key);
-    },
-    presignGetUrl(key) {
-      return `http://localhost:3900/test-bucket/${key}?signed=1`;
-    },
-    presignPutUrl(key, contentType, expiresIn = 300) {
-      return `http://localhost:3900/test-bucket/${key}?method=PUT&ct=${encodeURIComponent(contentType)}&exp=${expiresIn}`;
-    },
-    getPublicUrl(key) {
-      return `http://localhost:3900/test-bucket/${key}`;
     },
   };
 }

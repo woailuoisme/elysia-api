@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import * as <%= it.pluralPascal %>Model from '@/features/<%= it.pluralKebab %>/model';
+import * as <%= it.pluralPascal %>Model from '@/features/<%= it.scope %>/<%= it.pluralKebab %>/model';
 
 describe('<%= it.pluralKebab %> scaffold smoke', () => {
   it('exports generated Elysia v2 model contracts', () => {

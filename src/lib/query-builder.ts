@@ -2,9 +2,13 @@ import { utc } from '@date-fns/utc';
 import { isValid, parseISO } from 'date-fns';
 import { type SQL, and, asc, desc, eq, gt, gte, ilike, inArray, lt, lte, ne, or } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
-import { pick, uniq } from 'es-toolkit';
+import { uniq } from 'es-toolkit';
 import { UUID_REGEX } from '@/constants';
 import { BadRequestError } from '@/lib/errors';
+
+function getOwn<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 export type FilterFieldType = 'text' | 'enum' | 'boolean' | 'uuid' | 'date';
 
@@ -44,6 +48,13 @@ export interface ParsedQuerySpec {
   search?: string;
   fields?: string[];
 }
+
+const MAX_FILTER_COUNT = 20;
+const MAX_CSV_VALUES = 50;
+const MAX_SEARCH_LENGTH = 100;
+const MAX_SORT_FIELDS = 5;
+const MAX_SPARSE_FIELDS = 30;
+const PAGINATION_PARAM_KEYS = new Set(['page', 'pageSize']);
 
 const DATE_OPERATORS = ['>=', '<=', '<>', '>', '<'] as const;
 const DATE_OPERATOR_MAP = {
@@ -134,9 +145,19 @@ function parseSortToken(raw: string): ParsedSortEntry {
  * - include=...（一律拒绝 400）
  * - fields[resource]=col1,col2
  */
-export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig): ParsedQuerySpec {
+function extractRawSearch(urlOrQuery: string): string {
   const queryIndex = urlOrQuery.indexOf('?');
-  const rawSearch = queryIndex >= 0 ? urlOrQuery.slice(queryIndex + 1) : urlOrQuery;
+  if (queryIndex >= 0) {
+    return urlOrQuery.slice(queryIndex + 1);
+  }
+  if (/^https?:\/\//i.test(urlOrQuery) || urlOrQuery.startsWith('/')) {
+    return '';
+  }
+  return urlOrQuery;
+}
+
+export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig): ParsedQuerySpec {
+  const rawSearch = extractRawSearch(urlOrQuery);
   const searchParams = new URLSearchParams(rawSearch);
 
   if (searchParams.has('include')) {
@@ -153,11 +174,18 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
   let fields: string[] | undefined;
 
   for (const [key, rawValue] of searchParams.entries()) {
+    if (PAGINATION_PARAM_KEYS.has(key)) {
+      continue;
+    }
+
     if (key.startsWith('filter[') && key.endsWith(']')) {
       const field = key.slice(7, -1);
-      const fieldConfig = allowedFilters[field];
+      const fieldConfig = getOwn(allowedFilters, field);
       if (!fieldConfig) {
         throw new BadRequestError(`Filter field "${field}" is not allowed`);
+      }
+      if (filters.length >= MAX_FILTER_COUNT) {
+        throw new BadRequestError(`Too many filter parameters (max ${MAX_FILTER_COUNT})`);
       }
 
       const trimmed = rawValue.trim();
@@ -169,6 +197,9 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
       const values = splitCsv(value);
       if (values.length === 0) {
         continue;
+      }
+      if (values.length > MAX_CSV_VALUES) {
+        throw new BadRequestError(`Filter "${field}" exceeds maximum values (${MAX_CSV_VALUES})`);
       }
 
       if (fieldConfig.type === 'enum' && fieldConfig.enumValues) {
@@ -192,10 +223,13 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
 
     if (key === 'sort') {
       const items = splitCsv(rawValue);
+      if (items.length > MAX_SORT_FIELDS) {
+        throw new BadRequestError(`Too many sort fields (max ${MAX_SORT_FIELDS})`);
+      }
 
       sorts = items.map((item) => {
         const entry = parseSortToken(item);
-        if (!allowedSorts[entry.field]) {
+        if (!getOwn(allowedSorts, entry.field)) {
           throw new BadRequestError(`Sort field "${entry.field}" is not allowed`);
         }
         return entry;
@@ -205,6 +239,9 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
 
     if (key === 'search') {
       const trimmed = rawValue.trim();
+      if (trimmed.length > MAX_SEARCH_LENGTH) {
+        throw new BadRequestError(`Search query exceeds maximum length (${MAX_SEARCH_LENGTH})`);
+      }
       if (trimmed) {
         search = trimmed;
       }
@@ -217,15 +254,21 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
         throw new BadRequestError(`Sparse fields for resource "${resourceName}" are not allowed`);
       }
       const requested = splitCsv(rawValue);
+      if (requested.length > MAX_SPARSE_FIELDS) {
+        throw new BadRequestError(`Too many sparse fields (max ${MAX_SPARSE_FIELDS})`);
+      }
       for (const fieldName of requested) {
-        if (!allowedFields[fieldName]) {
+        if (!getOwn(allowedFields, fieldName)) {
           throw new BadRequestError(`Field "${fieldName}" is not allowed for resource "${resourceName}"`);
         }
       }
       if (requested.length > 0) {
         fields = uniq(requested);
       }
+      continue;
     }
+
+    throw new BadRequestError(`Query parameter "${key}" is not allowed`);
   }
 
   if (sorts.length === 0) {
@@ -305,7 +348,7 @@ export function buildDrizzleWhere(parsed: ParsedQuerySpec, config: QueryBuilderC
   const allowedFilters = config.filters ?? {};
 
   for (const filterEntry of parsed.filters) {
-    const fieldConfig = allowedFilters[filterEntry.field];
+    const fieldConfig = getOwn(allowedFilters, filterEntry.field);
     if (!fieldConfig) {
       continue;
     }
@@ -335,7 +378,7 @@ export function buildDrizzleOrderBy(parsed: ParsedQuerySpec, config: QueryBuilde
   const clauses: SQL[] = [];
 
   for (const entry of parsed.sorts) {
-    const column = allowedSorts[entry.field];
+    const column = getOwn(allowedSorts, entry.field);
     if (!column) {
       continue;
     }
@@ -343,11 +386,4 @@ export function buildDrizzleOrderBy(parsed: ParsedQuerySpec, config: QueryBuilde
   }
 
   return clauses;
-}
-
-export function pickSparseFields<T extends object>(row: T, fields?: readonly string[]): Partial<T> | T {
-  if (!fields || fields.length === 0) {
-    return row;
-  }
-  return pick(row as Record<string, unknown>, fields) as Partial<T>;
 }

@@ -41,7 +41,10 @@ export async function create(
 <% } else if (field.required) { %>
     <%= field.name %>: input.<%= field.name %> !== undefined ? new Date(input.<%= field.name %>) : undefined,
 <% } else { %>
-    <%= field.name %>: input.<%= field.name %> !== undefined && input.<%= field.name %> !== null ? new Date(input.<%= field.name %>) : input.<%= field.name %>,
+    <%= field.name %>:
+      input.<%= field.name %> !== undefined && input.<%= field.name %> !== null
+        ? new Date(input.<%= field.name %>)
+        : input.<%= field.name %>,
 <% } %>
 <% } else { %>
     <%= field.name %>: input.<%= field.name %>,

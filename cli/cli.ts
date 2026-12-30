@@ -6,6 +6,7 @@ import {
   executeAdminCreate,
   executeMigrate,
   executeSeed,
+  executeSeedReset,
   parseSeedCount,
   withMigrateOptions,
   withSeedOptions,
@@ -13,7 +14,6 @@ import {
 import { loadDotenvFile } from '../database/env';
 import { version as APP_VERSION } from '../package.json';
 import { crudScaffold } from './scaffold';
-import { runSeedReset } from './seed';
 
 export function createCliProgram(): Command {
   const program = new Command()
@@ -46,7 +46,7 @@ export function createCliProgram(): Command {
     if (process.env.NODE_ENV === 'production' && !options.yes) {
       throw new Error('Refusing to run db seed:reset in production without --yes');
     }
-    const result = await runSeedReset(parseSeedCount(options.count));
+    const result = await executeSeedReset(parseSeedCount(options.count));
     prompts.log.success(`Reset & seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
   });
 
@@ -118,6 +118,7 @@ export function createCliProgram(): Command {
     .description('Generate or remove an Elysia v2 CRUD feature module')
     .argument('[resource]', 'Resource name (e.g. articles)')
     .option('--fields <specs>', 'Field specs: "title:text!,slug:text!:unique,published:boolean=false"')
+    .option('--scope <scope>', 'Feature scope: admin | client', 'admin')
     .option('--label <label>', 'OpenAPI tag label')
     .option('--interactive', 'Interactive prompts', false)
     .option('--dry-run', 'Preview without writing files', false)
@@ -130,6 +131,7 @@ export function createCliProgram(): Command {
         resource: string | undefined,
         options: {
           fields?: string;
+          scope: string;
           label?: string;
           interactive: boolean;
           dryRun: boolean;

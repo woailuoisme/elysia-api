@@ -1,37 +1,56 @@
 import { Elysia } from 'elysia';
 import { env } from '@/config/env';
-import { ERROR_CODES, REQUEST_ID_HEADER } from '@/constants';
+import { ERROR_CODES } from '@/constants';
 import { toErrorBody } from '@/lib/errors';
-import { getRequestId } from '@/plugins/request-id';
+
+const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export interface BodyLimitOptions {
   maxBytes?: number;
-  maxMultipartBytes?: number;
+}
+
+async function exceedsByteLimit(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<boolean> {
+  const reader = stream.getReader();
+  const readNext = async (total: number): Promise<boolean> => {
+    const { done, value } = await reader.read();
+    if (done) {
+      return false;
+    }
+    const nextTotal = total + value.byteLength;
+    if (nextTotal > maxBytes) {
+      await reader.cancel();
+      return true;
+    }
+    return readNext(nextTotal);
+  };
+  try {
+    return await readNext(0);
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export function createBodyLimitPlugin(options: BodyLimitOptions = {}) {
   const maxBytes = options.maxBytes ?? env.BODY_MAX_BYTES;
-  const maxMultipartBytes = options.maxMultipartBytes ?? env.MEDIA_MAX_FILE_SIZE;
 
   return new Elysia({
     name: 'body-limit',
-    seed: `${maxBytes}:${maxMultipartBytes}`,
-  }).onRequest(({ request, set, status }) => {
+    seed: String(maxBytes),
+  }).onRequest(async ({ request, status }) => {
     const contentLengthHeader = request.headers.get('content-length');
-    if (!contentLengthHeader) {
-      return undefined;
+    if (contentLengthHeader) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        return status(413, toErrorBody(ERROR_CODES.REQUEST_TOO_LARGE, 'Request payload exceeds the allowed limit'));
+      }
     }
-    const contentLength = Number(contentLengthHeader);
-    if (!Number.isFinite(contentLength) || contentLength < 0) {
+
+    if (BODYLESS_METHODS.has(request.method.toUpperCase()) || !request.body) {
       return undefined;
     }
 
-    const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
-    const isMultipart = contentType.includes('multipart/form-data');
-    const limit = isMultipart ? maxMultipartBytes : maxBytes;
-
-    if (contentLength > limit) {
-      set.headers[REQUEST_ID_HEADER] = getRequestId(request);
+    // 仅计数并丢弃分块，防止伪造/异常 content-length 或 chunked 流绕过上限，同时避免二次缓冲
+    if (await exceedsByteLimit(request.clone().body as ReadableStream<Uint8Array>, maxBytes)) {
       return status(413, toErrorBody(ERROR_CODES.REQUEST_TOO_LARGE, 'Request payload exceeds the allowed limit'));
     }
     return undefined;

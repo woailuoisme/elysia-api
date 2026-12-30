@@ -1,6 +1,6 @@
 import { Elysia, ElysiaStatus } from 'elysia';
 import { env } from '@/config/env';
-import { ERROR_CODES, IDEMPOTENCY_DEFAULTS, REQUEST_ID_HEADER } from '@/constants';
+import { ERROR_CODES, IDEMPOTENCY_DEFAULTS } from '@/constants';
 import { generateUuidV7, sha256Hex } from '@/lib/crypto';
 import { toErrorBody } from '@/lib/errors';
 import {
@@ -158,6 +158,17 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
     }
   };
 
+  const unlockPending = async (request: Request, reason: string): Promise<void> => {
+    const pending = pendingEntries.get(request);
+    if (!pending) {
+      return;
+    }
+    pendingEntries.delete(request);
+    await store.releaseLock(pending.lockKey, pending.ownerToken).catch((error: unknown) => {
+      log.warn(`Failed to release idempotency lock ${reason}`, { err: error, requestId: getRequestId(request) });
+    });
+  };
+
   return new Elysia({
     name: 'idempotency',
     seed: `${ttlSeconds}:${lockTtlMs}:${maxBodyBytes}:${trustProxy ? '1' : '0'}`,
@@ -168,28 +179,26 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
         return undefined;
       }
 
-      const { pathname } = new URL(request.url);
+      const { pathname, search } = new URL(request.url);
       if (isIdempotencyExcluded(request.method, pathname, request.headers.get('content-type'))) {
         return undefined;
       }
 
       if (!isValidIdempotencyKey(key)) {
-        set.headers[REQUEST_ID_HEADER] = getRequestId(request);
         return status(400, toErrorBody(ERROR_CODES.BAD_REQUEST, 'Idempotency-Key must be a 36-character UUID'));
       }
 
       const scope = resolveScope(request, server);
-      const { cacheKey, lockKey } = buildIdempotencyKeys(scope, request.method, pathname, key);
+      const bodyHash = request.body ? sha256Hex(new Uint8Array(await request.clone().arrayBuffer())) : '';
+      const fingerprint = sha256Hex(`${search}|${bodyHash}`).slice(0, 16);
+      const { cacheKey, lockKey } = buildIdempotencyKeys(scope, request.method, pathname, key, fingerprint);
 
       try {
         const cached = await store.get(cacheKey);
         if (cached) {
           return new Response(isNullBodyStatus(cached.status) ? null : cached.body, {
             status: cached.status,
-            headers: {
-              ...cached.headers,
-              [REQUEST_ID_HEADER]: getRequestId(request),
-            },
+            headers: cached.headers,
           });
         }
 
@@ -197,7 +206,6 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
         const locked = await store.acquireLock(lockKey, lockTtlMs, ownerToken);
         if (!locked) {
           set.headers['retry-after'] = '1';
-          set.headers[REQUEST_ID_HEADER] = getRequestId(request);
           return status(
             409,
             toErrorBody(ERROR_CODES.CONFLICT, 'A request with this Idempotency-Key is already in progress'),
@@ -208,25 +216,17 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
         return undefined;
       } catch (error) {
         log.error('Idempotency store unavailable', { err: error, requestId: getRequestId(request), path: pathname });
-        set.headers[REQUEST_ID_HEADER] = getRequestId(request);
         return status(503, toErrorBody(ERROR_CODES.SERVICE_UNAVAILABLE, 'Idempotency store unavailable'));
       }
     })
     .onAfterHandle('global', async ({ request, responseValue, set }) => {
       await persistAndUnlock(request, responseValue, set);
     })
-    .onAfterResponse('global', async ({ request, responseValue, set }) => {
-      // 兜底：若路由被前序钩子提前短路或绕过 onAfterHandle，仍释放锁并按需写入缓存
-      await persistAndUnlock(request, responseValue, set);
+    .onAfterResponse('global', async ({ request }) => {
+      // 兜底：若路由被前序钩子提前短路未进入 onAfterHandle，仅释放锁避免误缓存未转换响应
+      await unlockPending(request, 'after response');
     })
     .onError('global', async ({ request }) => {
-      const pending = pendingEntries.get(request);
-      if (!pending) {
-        return;
-      }
-      pendingEntries.delete(request);
-      await store.releaseLock(pending.lockKey, pending.ownerToken).catch((error: unknown) => {
-        log.warn('Failed to release idempotency lock on error', { err: error, requestId: getRequestId(request) });
-      });
+      await unlockPending(request, 'on error');
     });
 }

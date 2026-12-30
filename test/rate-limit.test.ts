@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { Elysia } from 'elysia';
 import { ERROR_CODES } from '@/constants';
-import { type RateLimitResult, type RateLimitStore, computeRateLimitResult } from '@/lib/rate-limit';
+import {
+  type RateLimitResult,
+  type RateLimitStore,
+  computeRateLimitResult,
+  isAuthRateLimitPath,
+} from '@/lib/rate-limit';
 import { createRateLimitPlugin } from '@/plugins/rate-limit';
 import { requestIdPlugin } from '@/plugins/request-id';
 
@@ -59,6 +64,14 @@ describe('rate-limit plugin', () => {
 
     const a2 = await app.handle('http://localhost/v1/auth/sign-in/email', { method: 'POST' });
     expect(a2.status).toBe(429);
+
+    // 严格认证限流仅覆盖凭证与发信接口，不误限只读会话查询
+    expect(isAuthRateLimitPath('/v1/auth/sign-in/email')).toBe(true);
+    expect(isAuthRateLimitPath('/v1/auth/request-password-reset')).toBe(true);
+    expect(isAuthRateLimitPath('/v1/admin/auth/password')).toBe(true);
+    expect(isAuthRateLimitPath('/v1/auth/get-session')).toBe(false);
+    expect(isAuthRateLimitPath('/v1/auth/list-sessions')).toBe(false);
+    expect(isAuthRateLimitPath('/v1/admin/auth/me')).toBe(false);
 
     // 健康检查豁免限流
     const health = await app.handle('http://localhost/livez');

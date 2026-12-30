@@ -3,9 +3,8 @@ import { inAotBuild } from 'elysia';
 import { round, withTimeout } from 'es-toolkit';
 import { Pool } from 'pg';
 import { env } from '@/config/env';
-import { relations } from '@/db/schema/relations';
 
-export type Database = NodePgDatabase<typeof relations>;
+export type Database = NodePgDatabase;
 
 let poolInstance: Pool | undefined;
 let dbInstance: Database | undefined;
@@ -27,7 +26,7 @@ export function getPool(): Pool {
 
 export function getDb(): Database {
   if (!dbInstance) {
-    dbInstance = drizzle({ client: getPool(), relations });
+    dbInstance = drizzle({ client: getPool() });
   }
   return dbInstance;
 }

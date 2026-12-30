@@ -28,17 +28,19 @@ interface BunS3Options {
 }
 
 export class BunS3StorageService implements StorageService {
-  readonly bucket: string;
   private readonly options: BunS3Options;
   private readonly publicBaseUrl: string;
   private clientInstance: Bun.S3Client | undefined;
 
   constructor(options: BunS3Options) {
     this.options = options;
-    this.bucket = options.bucket;
     this.publicBaseUrl = (
       options.publicBaseUrl || `${options.endpoint.replace(/\/+$/u, '')}/${options.bucket}`
     ).replace(/\/+$/u, '');
+  }
+
+  get bucket(): string {
+    return this.options.bucket;
   }
 
   private getClient(): Bun.S3Client {
@@ -56,43 +58,49 @@ export class BunS3StorageService implements StorageService {
     return this.clientInstance;
   }
 
-  async putObject(input: UploadObjectInput): Promise<void> {
+  private wrapSync<T>(message: string, fn: () => T): T {
     try {
-      await this.getClient().file(input.key).write(input.body, { type: input.contentType });
+      return fn();
     } catch (error) {
-      throw new BadGatewayError('Failed to upload object to storage', { cause: error });
+      throw new BadGatewayError(message, { cause: error });
     }
   }
 
-  async deleteObject(key: string): Promise<void> {
+  private async wrapAsync<T>(message: string, fn: () => Promise<T>): Promise<T> {
     try {
-      await this.getClient().file(key).delete();
+      return await fn();
     } catch (error) {
-      throw new BadGatewayError('Failed to delete object from storage', { cause: error });
+      throw new BadGatewayError(message, { cause: error });
     }
+  }
+
+  putObject(input: UploadObjectInput): Promise<void> {
+    return this.wrapAsync('Failed to upload object to storage', async () => {
+      await this.getClient().file(input.key).write(input.body, { type: input.contentType });
+    });
+  }
+
+  deleteObject(key: string): Promise<void> {
+    return this.wrapAsync('Failed to delete object from storage', () => this.getClient().file(key).delete());
   }
 
   presignGetUrl(key: string, expiresInSeconds = 900): string {
-    try {
-      return this.getClient().presign(key, {
+    return this.wrapSync('Failed to create presigned URL', () =>
+      this.getClient().presign(key, {
         method: 'GET',
         expiresIn: expiresInSeconds,
-      });
-    } catch (error) {
-      throw new BadGatewayError('Failed to create presigned URL', { cause: error });
-    }
+      }),
+    );
   }
 
   presignPutUrl(key: string, contentType: string, expiresInSeconds = 300): string {
-    try {
-      return this.getClient().presign(key, {
+    return this.wrapSync('Failed to create presigned upload URL', () =>
+      this.getClient().presign(key, {
         method: 'PUT',
         type: contentType,
         expiresIn: expiresInSeconds,
-      });
-    } catch (error) {
-      throw new BadGatewayError('Failed to create presigned upload URL', { cause: error });
-    }
+      }),
+    );
   }
 
   getPublicUrl(key: string): string {
@@ -108,6 +116,6 @@ export function createStorageService(): StorageService {
     accessKeyId: env.S3_ACCESS_KEY_ID,
     secretAccessKey: env.S3_SECRET_ACCESS_KEY,
     virtualHostedStyle: env.S3_VIRTUAL_HOSTED_STYLE,
-    publicBaseUrl: env.S3_PUBLIC_BASE_URL || undefined,
+    publicBaseUrl: env.S3_PUBLIC_BASE_URL,
   });
 }

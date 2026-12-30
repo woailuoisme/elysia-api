@@ -1,7 +1,12 @@
-import { escape as escapeHtml } from 'es-toolkit';
 import { type Transporter, createTransport } from 'nodemailer';
+import type { ReactElement } from 'react';
+import { render } from 'react-email';
 import { Resend } from 'resend';
 import { env } from '@/config/env';
+import { AUTH_TOKEN } from '@/constants';
+import { ChangeEmail } from '@/emails/change-email';
+import { ResetPasswordEmail } from '@/emails/reset-password';
+import { VerifyEmail } from '@/emails/verify-email';
 import { getAppLogger } from '@/lib/logger';
 
 const log = getAppLogger('mailer');
@@ -77,12 +82,12 @@ export class ResendMailer implements Mailer {
 }
 
 export class LoggingMailer implements Mailer {
-  async send(message: MailMessage): Promise<void> {
-    await Promise.resolve();
-    log.info('Email delivery skipped (RESEND_API_KEY not configured)', {
+  send(message: MailMessage): Promise<void> {
+    log.info('Email delivery skipped (mailer not configured)', {
       to: maskEmail(message.to),
       subject: message.subject,
     });
+    return Promise.resolve();
   }
 }
 
@@ -107,50 +112,96 @@ export function createMailer(): Mailer {
   });
 }
 
-function buildTokenOtpEmail(params: {
-  to: string;
+function buildActionUrl(actionPath: string, token: string): string {
+  const baseUrl = env.APP_URL.replace(/\/+$/u, '');
+  return `${baseUrl}${actionPath}?token=${encodeURIComponent(token)}`;
+}
+
+function buildPlainText(params: {
   name: string;
-  token: string;
-  otp?: string;
-  subject: string;
-  actionPath: string;
-  otpLabel: string;
   actionVerb: string;
-}): MailMessage {
-  const actionUrl = `${env.APP_URL}${params.actionPath}?token=${encodeURIComponent(params.token)}`;
-  const otpLine = params.otp ? `\n${params.otpLabel}: ${params.otp}\n` : '';
-  const otpHtml = params.otp
-    ? `<p>${escapeHtml(params.otpLabel)}: <strong style="font-size:18px;letter-spacing:2px">${escapeHtml(params.otp)}</strong></p>`
-    : '';
-  return {
-    to: params.to,
-    subject: params.subject,
-    text: `Hi ${params.name},${otpLine}\n${params.actionVerb} by opening:\n${actionUrl}\n\nOr use token: ${params.token}\n`,
-    html: `<p>Hi ${escapeHtml(params.name)},</p>${otpHtml}<p>${escapeHtml(params.actionVerb)} by clicking <a href="${actionUrl}">this link</a>.</p><p>Token: <code>${escapeHtml(params.token)}</code></p>`,
-  };
+  actionUrl: string;
+  token: string;
+  otp?: string;
+  otpLabel: string;
+}): string {
+  const otpMinutes = Math.round(AUTH_TOKEN.OTP_TTL_SECONDS / 60);
+  const otpBlock = params.otp ? `\n${params.otpLabel} ${params.otp}（${otpMinutes} 分钟内有效）\n` : '';
+  return `你好，${params.name}：${otpBlock}\n${params.actionVerb}：\n${params.actionUrl}\n\n验证令牌：${params.token}\n\n${env.APP_NAME} · 系统自动发送，请勿直接回复\n`;
 }
 
-export function buildVerificationEmail(params: { to: string; name: string; token: string; otp?: string }): MailMessage {
-  return buildTokenOtpEmail({
-    ...params,
-    subject: `Verify your ${env.APP_NAME} email address`,
-    actionPath: '/verify-email',
-    otpLabel: 'Verification code (OTP)',
-    actionVerb: 'Verify your email',
-  });
+async function renderMailMessage(
+  to: string,
+  subject: string,
+  element: ReactElement,
+  text: string,
+): Promise<MailMessage> {
+  const html = await render(element);
+  return { to, subject, html, text };
 }
 
-export function buildPasswordResetEmail(params: {
+export async function buildVerificationEmail(params: {
   to: string;
   name: string;
   token: string;
   otp?: string;
-}): MailMessage {
-  return buildTokenOtpEmail({
-    ...params,
-    subject: `Reset your ${env.APP_NAME} password`,
-    actionPath: '/reset-password',
-    otpLabel: 'Reset code (OTP)',
-    actionVerb: 'Reset your password',
-  });
+}): Promise<MailMessage> {
+  const actionUrl = buildActionUrl('/verify-email', params.token);
+  return renderMailMessage(
+    params.to,
+    `验证你的 ${env.APP_NAME} 电子邮箱`,
+    VerifyEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
+    buildPlainText({
+      name: params.name,
+      actionVerb: '点击链接验证邮箱',
+      actionUrl,
+      token: params.token,
+      otp: params.otp,
+      otpLabel: '邮箱验证码（OTP）',
+    }),
+  );
+}
+
+export async function buildPasswordResetEmail(params: {
+  to: string;
+  name: string;
+  token: string;
+  otp?: string;
+}): Promise<MailMessage> {
+  const actionUrl = buildActionUrl('/reset-password', params.token);
+  return renderMailMessage(
+    params.to,
+    `重置你的 ${env.APP_NAME} 登录密码`,
+    ResetPasswordEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
+    buildPlainText({
+      name: params.name,
+      actionVerb: '点击链接重置密码',
+      actionUrl,
+      token: params.token,
+      otp: params.otp,
+      otpLabel: '重置验证码（OTP）',
+    }),
+  );
+}
+
+export async function buildChangeEmailVerificationEmail(params: {
+  to: string;
+  name: string;
+  token: string;
+  otp?: string;
+}): Promise<MailMessage> {
+  const actionUrl = buildActionUrl('/verify-email', params.token);
+  return renderMailMessage(
+    params.to,
+    `确认你的新 ${env.APP_NAME} 电子邮箱`,
+    ChangeEmail({ appName: env.APP_NAME, name: params.name, actionUrl, otp: params.otp }),
+    buildPlainText({
+      name: params.name,
+      actionVerb: '点击链接确认新邮箱',
+      actionUrl,
+      token: params.token,
+      otp: params.otp,
+      otpLabel: '换邮验证码（OTP）',
+    }),
+  );
 }

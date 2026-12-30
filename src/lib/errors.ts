@@ -71,12 +71,6 @@ export class ConflictError extends AppError {
   }
 }
 
-export class ValidationFailedError extends AppError {
-  constructor(errors: Record<string, string[]>, message = 'Validation failed') {
-    super(ERROR_CODES.VALIDATION_FAILED, 422, message, { errors });
-  }
-}
-
 export class BadGatewayError extends AppError {
   constructor(message = 'Upstream dependency failed', options?: { cause?: unknown }) {
     super(ERROR_CODES.BAD_GATEWAY, 502, message, options);

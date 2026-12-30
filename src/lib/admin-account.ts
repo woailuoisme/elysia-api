@@ -1,5 +1,4 @@
-import { Type } from 'typebox';
-import { Value } from 'typebox/value';
+import { EMAIL_REGEX } from '@/constants';
 import { type AdminRole, isAdminRole } from '@/lib/authz';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError } from '@/lib/errors';
@@ -20,21 +19,17 @@ export interface AdminAccountInput {
   role: AdminRole;
 }
 
-const AdminEmailSchema = Type.String({ format: 'email', maxLength: 255 });
-const AdminNameSchema = Type.String({ minLength: 1, maxLength: 100 });
-const AdminPasswordSchema = Type.String({ minLength: 8, maxLength: 128, pattern: '\\S' });
-
 export function validateAdminEmail(value: string | undefined): string | undefined {
   const normalized = (value ?? '').trim().toLowerCase();
-  return Value.Check(AdminEmailSchema, normalized) ? undefined : 'Enter a valid email address';
+  return normalized.length <= 255 && EMAIL_REGEX.test(normalized) ? undefined : 'Enter a valid email address';
 }
 
 export function validateAdminName(value: string | undefined): string | undefined {
   const normalized = (value ?? '').trim();
-  if (normalized.length > 100) {
-    return 'Display name must be at most 100 characters';
+  if (normalized.length === 0) {
+    return 'Display name is required';
   }
-  return Value.Check(AdminNameSchema, normalized) ? undefined : 'Display name is required';
+  return normalized.length <= 100 ? undefined : 'Display name must be at most 100 characters';
 }
 
 export function validateAdminPassword(value: string | undefined): string | undefined {
@@ -45,7 +40,7 @@ export function validateAdminPassword(value: string | undefined): string | undef
   if (raw.length > 128) {
     return 'Password must be at most 128 characters';
   }
-  return Value.Check(AdminPasswordSchema, raw) ? undefined : 'Password cannot be only whitespace';
+  return /\S/.test(raw) ? undefined : 'Password cannot be only whitespace';
 }
 
 export function parseAdminRole(raw: string | undefined): AdminRole {
@@ -69,25 +64,21 @@ export function validateAdminInput(raw: AdminAccountRawInput): AdminAccountInput
 /** 原子插入管理员账户，依靠唯一约束处理并发冲突（不关闭全局数据库连接池） */
 export async function createAdminAccount(
   raw: AdminAccountRawInput,
-  repo?: Pick<ReturnType<typeof getServices>['authRepo'], 'createUser'>,
+  repo?: Pick<ReturnType<typeof getServices>['authRepo'], 'createUserWithCredential'>,
 ): Promise<{ created: boolean; input: AdminAccountInput }> {
   const input = validateAdminInput(raw);
   const authRepo = repo ?? getServices().authRepo;
-  const now = new Date();
   try {
-    await authRepo.createUser({
-      id: generateUuidV7(),
-      email: input.email,
-      passwordHash: await hashPassword(input.password),
-      name: input.name,
-      bio: null,
-      role: input.role,
-      status: 'active',
-      emailVerifiedAt: now,
-      sessionVersion: 1,
-      createdAt: now,
-      updatedAt: now,
-    });
+    await authRepo.createUserWithCredential(
+      {
+        id: generateUuidV7(),
+        email: input.email,
+        name: input.name,
+        role: input.role,
+        emailVerifiedAt: new Date(),
+      },
+      await hashPassword(input.password),
+    );
     return { created: true, input };
   } catch (error) {
     if (error instanceof ConflictError) {

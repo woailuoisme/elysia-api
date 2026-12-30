@@ -33,8 +33,8 @@ export function extractBearerToken(headerValue: string | null): string | undefin
   if (!headerValue) {
     return undefined;
   }
-  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
-  return match?.[1]?.trim() || undefined;
+  const match = /^Bearer[ \t]+([A-Za-z0-9\-._~+/]+=*)$/i.exec(headerValue.trim());
+  return match?.[1] || undefined;
 }
 
 /** 统一从 ElysiaStatus / Response / set.status 解析最终 HTTP 状态码 */

@@ -19,8 +19,9 @@ const RESET = '\u001B[0m';
 const BARE_VALUE_RE = /^[\w./:@-]+$/u;
 const DEV_OMITTED_KEYS = new Set(['env']);
 const HTTP_OMITTED_KEYS = new Set(['env', 'err', 'method', 'path', 'status', 'durationMs']);
+const HTTP_OK_OMITTED_KEYS = new Set([...HTTP_OMITTED_KEYS, 'requestId']);
 
-// 使用精确模式避免默认 /key/i 误脱敏缓存键名（如 cache.ts 中的 key 字段）
+// 精确匹配避免默认 /key/i 误脱敏普通键名
 const REDACT_FIELD_PATTERNS: RegExp[] = [
   /^(?:password|currentPassword|newPassword|passwordHash)$/i,
   /^(?:authorization|cookie|set-cookie)$/i,
@@ -39,7 +40,7 @@ function serializeError(error: Error, seen = new WeakSet<Error>()): Record<strin
   }
   if (error.cause instanceof Error && !seen.has(error.cause)) {
     serialized.cause = serializeError(error.cause, seen);
-  } else if (error.cause !== undefined && !seen.has(error)) {
+  } else if (error.cause !== undefined) {
     serialized.cause = error.cause;
   }
   return serialized;
@@ -122,7 +123,8 @@ function createDevFormatter() {
           ? `${method} ${path} ${status}${typeof durationMs === 'number' ? ` ${durationMs}ms` : ''}`
           : null;
 
-      const omittedKeys = httpSummary ? HTTP_OMITTED_KEYS : DEV_OMITTED_KEYS;
+      const isOkHttp = httpSummary !== null && typeof status === 'number' && status < 400;
+      const omittedKeys = isOkHttp ? HTTP_OK_OMITTED_KEYS : httpSummary ? HTTP_OMITTED_KEYS : DEV_OMITTED_KEYS;
       const fields = Object.entries(props)
         .filter(([key]) => !omittedKeys.has(key) && !(key === 'err' && errStack !== null))
         .map(([key, value]) => `${DIM}${key}=${RESET}${formatDevValue(value)}`)

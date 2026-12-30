@@ -2,7 +2,7 @@
 
 本文档面向所有接口调用方（Web、移动端、第三方系统与服务间集成），描述接入本 API 所需的地址、认证、请求头、响应结构、错误模型、分页查询、速率限制与版本演进策略。
 
-所有接口遵循 REST 语义：请求与响应均为 `application/json`（编码 `UTF-8`），接口通过 URI 路径进行版本控制。
+所有接口遵循 REST 语义：常规请求与响应为 `application/json`（编码 `UTF-8`），Excel 导出返回 `.xlsx` 二进制流；接口通过 URI 路径进行版本控制。
 
 ---
 
@@ -38,7 +38,7 @@ curl https://api.example.com/v1/users/me \
 
 - 版本号位于路径首段：`/{version}/{resources}`，当前稳定版本为 `v1`。
 - 生产环境仅接受 **HTTPS** 请求，请勿在生产环境使用明文 HTTP。
-- 请求与响应统一使用 `application/json`，字符集固定为 `UTF-8`。
+- 请求与响应默认使用 `application/json`（字符集 `UTF-8`）；导出端点返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`。
 
 ---
 
@@ -51,7 +51,7 @@ curl https://api.example.com/v1/users/me \
 
 ### 2.2 时间与数值精度 (Timestamp & Precision)
 
-- **时间**：统一采用 ISO 8601 / RFC 3339 格式，**UTC 时区并以 `Z` 结尾**，例如 `"2026-08-25T14:28:10Z"`。不会返回无时区标记或裸数值形式的时间。
+- **时间**：统一采用 ISO 8601 / RFC 3339 格式，**UTC 时区并以 `Z` 结尾**（`.toISOString()` 输出，例如 `"2026-08-25T14:28:10.000Z"`）。不会返回无时区标记或裸数值形式的时间。
 - **大整数**：超出 JavaScript 安全整数范围（大于 2^53 - 1）的数值，例如 64 位整型标识、雪花 ID，在 JSON 中**以字符串（`string`）形式传输**。请按字符串解析并存储，避免精度丢失。
 - **金额**：以货币最小整数单位（如分 `cents`）表示，或采用定点字符串（如 `"199.99"`）；请勿使用浮点数参与金额计算。
 
@@ -86,9 +86,49 @@ Authorization: Bearer <your_access_token>
 
 **安全提示**：请仅在请求头中传递令牌，不要将令牌拼接到 URL、写入日志或落盘到客户端明文存储。
 
-**令牌说明**：客户端 `requireAuth` 为无状态验签（角色变更续签后生效）；管理端 `requireAdmin` 每请求实时查库，管理员降级/禁用或修改用户邮箱后会立即吊销会话并失效。客户端不得解析令牌做权限判断，一切以 `403 Forbidden` 为准。
+**令牌说明**：客户端 `requireAuth` 为无状态验签（角色变更续签后生效）；管理端 `requireAdmin` 每请求实时查库并校验 `session` 未吊销/未过期，登出、禁用、降级或修改邮箱后立即失效。客户端不得解析令牌做权限判断，一切以 `403 Forbidden` 为准。
 
-### 3.2 标准请求头 (Request Headers)
+### 3.2 认证端点 (`/v1/auth` & `/v1/admin/auth`)
+
+认证端点路径对齐 Better Auth 命名约定，保留本 API 契约（`204` 空体、扁平错误体、无 `{ status: true }` 包装）；用户资料对象包含 `image: string | null`（仅允许 `http://` / `https://` URL 或 `null`）。
+
+| 方法 | 路径 | 认证 | 说明 |
+| :--- | :--- | :--: | :--- |
+| `POST` | `/v1/auth/sign-up/email` | 公开 | 邮箱密码注册（创建 `user` + `account[credential]`，异步派发验证链接与 OTP；首封邮件派发失败仅告警，仍返回 `201`，可调用重发接口） |
+| `POST` | `/v1/auth/sign-in/email` | 公开 | 邮箱密码登录，签发 JWT（含 `sid`）与刷新令牌 |
+| `GET` | `/v1/auth/get-session` | Bearer | 获取当前认证用户资料（返回 `{ user }` 包装对象） |
+| `POST` | `/v1/auth/refresh-token` | 公开 | 事务化刷新令牌轮换（检测重放后级联吊销全部会话） |
+| `POST` | `/v1/auth/sign-out` | Bearer | 登出：传 `refreshToken` 时吊销指定会话，否则仅吊销当前 `sid` 会话（`204`） |
+| `GET` | `/v1/auth/list-sessions` | Bearer | 列出当前用户活跃会话（`isCurrent`，不返回 `tokenHash`，上限 100 条） |
+| `POST` | `/v1/auth/revoke-session` | Bearer | 按 `{ id }` 吊销当前用户的单个活跃会话（`204` / `404`） |
+| `POST` | `/v1/auth/revoke-sessions` | Bearer | 吊销当前用户全部活跃会话（`204`） |
+| `POST` | `/v1/auth/revoke-other-sessions` | Bearer | 吊销除当前 `sid` 外的所有活跃会话（`204`） |
+| `POST` | `/v1/auth/update-user` | Bearer | 更新当前用户资料（`name`/`image`/`bio`，三态语义） |
+| `POST` | `/v1/auth/change-email` | Bearer | 申请更换邮箱（同邮箱 `400`，占用或冷却中防枚举静默 `204`） |
+| `POST` | `/v1/auth/change-password` | Bearer | 修改密码并递增 `sessionVersion`、作废挂起敏感令牌及全部会话（`204`） |
+| `POST` | `/v1/auth/delete-user` | Bearer | 验密后删除账号（禁止 `superadmin` 自删，级联清理凭证、会话与验证记录，`204`） |
+| `POST` | `/v1/auth/verify-email` | 公开 | 使用链接 Token 或 `email + 6位 OTP` 验证邮箱或确认换邮（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
+| `POST` | `/v1/auth/send-verification-email` | 公开 | 重发邮箱验证邮件（防枚举 + 60s 邮箱冷却，`204`） |
+| `POST` | `/v1/auth/request-password-reset` | 公开 | 申请密码重置邮件（防枚举 + 60s 邮箱冷却，`204`） |
+| `POST` | `/v1/auth/reset-password` | 公开 | 使用链接 Token 或 `email + 6位 OTP` 重置密码并吊销全部会话（5 次错误 / 600s 自动锁定作废原凭证，`204`） |
+
+管理端认证端点同步挂载于 `/v1/admin/auth`：`POST /sign-in/email`、`POST /refresh-token`、`GET /me`（直接返回用户对象）、`PATCH /password`、`POST /sign-out`。
+
+### 3.2.1 业务核心端点 (`/v1/users`、`/v1/admin/users`)
+
+| 方法 | 路径 | 认证 | 说明 |
+| :--- | :--- | :--: | :--- |
+| `GET` | `/v1/users/me` | Bearer | 获取当前用户资料（直接返回用户对象） |
+| `PATCH` | `/v1/users/me` | Bearer | 更新当前用户资料（三态 PATCH） |
+| `GET` | `/v1/admin/users` | Admin | 分页查询用户列表（支持 `filter`、`sort`、`search`、`fields[users]`） |
+| `POST` | `/v1/admin/users` | Admin | 管理员创建用户与凭证（`201`；仅 `superadmin` 可建 `superadmin`） |
+| `GET` | `/v1/admin/users/export` | Admin | 导出 `.xlsx` 用户列表（上限 1000 行，超限返回 `x-export-truncated: true`） |
+| `GET` | `/v1/admin/users/:id` | Admin | 获取用户详情 |
+| `PATCH` | `/v1/admin/users/:id` | Admin | 更新用户（三态 PATCH；改邮箱重置验证状态，改邮箱/角色或禁用均吊销全部会话） |
+| `PATCH` | `/v1/admin/users/:id/password` | Admin | 强制重置密码并吊销全部会话（`204`） |
+| `DELETE` | `/v1/admin/users/:id` | Superadmin | 删除用户（禁删自身与最后一名活跃 `superadmin`，`204`） |
+
+### 3.3 标准请求头 (Request Headers)
 
 | 请求头                        | 必需 | 描述                                                                           | 示例                                     |
 | :---------------------------- | :--: | :----------------------------------------------------------------------------- | :--------------------------------------- |
@@ -98,9 +138,9 @@ Authorization: Bearer <your_access_token>
 | **`x-request-id`**    |  否  | 全链路追踪 ID；未提供时由服务端生成（UUIDv7），并在响应头回写                            | `019572d4-a6c8-78b1-8cf0-281b94c032a1`             |
 | **`Idempotency-Key`** | 可选 | 非幂等写操作的去重键（36 字符 UUID）；携带则去重并回放首次响应，未携带行为不变 | `019572d4-a6c8-78b1-8cf0-281b94c032a1` |
 
-> 本 API 只使用 `application/json`：不实现 415/406 内容协商——`Accept` 与 `Content-Type` 不匹配不会单独报错，请求体结构有问题时仍返回 400。
+> 除 `/v1/admin/users/export`（`.xlsx`）外，本 API 统一使用 `application/json`，不实现 406 内容协商。
 
-### 3.3 幂等请求 (Idempotency)
+### 3.4 幂等请求 (Idempotency)
 
 > **已接线（探测模式）。** 服务端已挂载幂等中间件：携带 `Idempotency-Key` 的写请求会按该键去重、并在重复提交时回放首次响应；**未携带时行为与从前完全一致**（不强制要求，避免破坏既有客户端与渠道回调）。以下语义适用于携带该头的请求。
 
@@ -142,7 +182,7 @@ Authorization: Bearer <your_access_token>
 | **`404`** | `NOT_FOUND`             | 请求的资源或 URI 不存在                                                          |
 | **`405`** | `METHOD_NOT_ALLOWED`    | 请求的 HTTP 方法不受支持                                                         |
 | **`409`** | `CONFLICT` 等           | 资源状态冲突（如唯一键重复或幂等锁冲突）                                         |
-| **`413`** | `REQUEST_TOO_LARGE`     | 请求体超过服务端上限（普通请求 1 MiB；multipart 上传按 `MEDIA_MAX_FILE_SIZE`） |
+| **`413`** | `REQUEST_TOO_LARGE`     | 请求体超过服务端上限（默认 1 MiB，`BODY_MAX_BYTES`） |
 | **`415`** | `UNSUPPORTED_MEDIA_TYPE`| 不支持的媒体类型                                                                 |
 | **`422`** | `VALIDATION_FAILED` 等  | 请求体字段语义或参数验证规则校验失败                                             |
 | **`429`** | `RATE_LIMITED`          | 请求频率超出速率配额限制                                                         |
@@ -302,7 +342,7 @@ Authorization: Bearer <your_access_token>
 - 多值（OR）：`?filter[<field>]=<v1>,<v2>`
 - 匹配语义按字段声明：文本字段默认模糊匹配（不区分大小写，`LIKE %value%`），ID / 枚举 / 布尔为精确匹配（`1`、`0`、`true`、`false` 按布尔处理）
 - 空值忽略：`?filter[<field>]=` 等同不传该条件
-- 运算符过滤：`?filter[<field]>=<op><value>`（`>`、`>=`、`<`、`<=` 仅适用于 `date` 类型字段；`text`、`enum`、`boolean`、`uuid` 支持精确或 `<>` 过滤），如 `?filter[createdAt]=>2026-01-01`
+- 运算符过滤：`?filter[<field>]>=<op><value>`（`>`、`>=`、`<`、`<=`、`<>` 适用于 `date` 类型字段；`text`、`enum`、`boolean`、`uuid` 支持精确或 `<>` 过滤），如 `?filter[createdAt]=>2026-01-01`
 - 未声明的可过滤字段返回 `400 BAD_REQUEST`
 
 #### 排序 (sort)
@@ -329,7 +369,7 @@ GET /v1/admin/users?filter[status]=active&filter[role]=user,admin&filter[created
 接口在网关与中间件层实施多级配额控制：
 
 - **已认证用户**：标准业务并发配额；
-- **敏感认证端点**：防暴力破解的严格限制。
+- **敏感认证端点**：防暴力破解的严格限制（仅覆盖注册、登录、刷新令牌、发信、改密、换邮、验证、重置与删账号端点；`get-session`、`list-sessions`、`sign-out`、`revoke-*`、`update-user` 与 `admin/auth/me` 归入标准配额）。
 
 Webhook 回调端点（`/v1/webhooks`）与健康检查/文档/浏览器图标端点（`/`、`/livez`、`/readyz`、`/favicon.ico`、`/openapi.json`、`/docs`）**不做限流**。
 
