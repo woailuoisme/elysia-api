@@ -1,36 +1,38 @@
-# yaml-language-server: $schema=https://docs.cnb.cool/conf-schema-zh.json
+# tag_push: 构建发布镜像并生成 CHANGELOG/Release
+
+.docker-login: &docker-login
+  name: docker login
+  script: echo "$CNB_TOKEN" | docker login "$CNB_DOCKER_REGISTRY" -u "$CNB_TOKEN_USER_NAME" --password-stdin
+
 $:
   tag_push:
-    - name: release
+    - name: Release image & tag
       services:
         - docker
       stages:
-        - name: Build and push image
+        - *docker-login
+        - name: Build and push release image
           script: |
             set -eu
             REGISTRY="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
             VERSION="${CNB_BRANCH##*/}"
 
-            set -- -t "${REGISTRY}:${VERSION}"
-            case "$VERSION" in
-              *-*) ;;
-              *) set -- "$@" -t "${REGISTRY}:latest" ;;
-            esac
-
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
-              --provenance=false \
+              --build-arg APP_VERSION="${VERSION}" \
               --cache-from type=registry,ref="${REGISTRY}:cache" \
               --cache-to type=registry,ref="${REGISTRY}:cache,mode=max,image-manifest=true,oci-mediatypes=true" \
-              "$@" \
+              -t "${REGISTRY}:latest" \
+              -t "${REGISTRY}:${VERSION}" \
               --push .
 
         - name: Generate CHANGELOG
           image: orhunp/git-cliff:latest
-          script: git-cliff --latest --strip header --output CHANGELOG.md
+          script: |
+            set -eu
+            git-cliff --latest --strip header --output CHANGELOG.md
 
         - name: Create CNB Release
-          if: 'case "${CNB_BRANCH##*/}" in *-*) exit 1 ;; esac'
           type: git:release
           options:
             title: 'Release ${CNB_BRANCH}'
