@@ -5,6 +5,7 @@ import { escape as escapeHtml } from 'es-toolkit';
 import { z } from 'zod';
 import { env } from '@/config/env';
 import { API_VERSION } from '@/constants';
+import { NotFoundError } from '@/lib/errors';
 import { DEFAULT_RESPONSE_DESCRIPTIONS, OPENAPI_TAG_GROUPS, OPENAPI_TAGS } from '@/lib/openapi';
 import { version as APP_VERSION } from '../../package.json';
 
@@ -227,10 +228,6 @@ function postProcessOpenApiDocument(
 }
 
 export const openApiPlugin = (() => {
-  if (!env.OPENAPI_ENABLED) {
-    return new Elysia({ name: 'openapi-disabled' });
-  }
-
   const mapJsonSchema = {
     zod: z.toJSONSchema,
   };
@@ -264,19 +261,24 @@ export const openApiPlugin = (() => {
   let cachedSchema: Record<string, unknown> | undefined;
 
   return (host: AnyElysia) => {
+    // 始终注册路由以确保 Elysia AOT 构建期预编译，运行期通过环境变量开关控制返回 200 或 404
     const plugin = new Elysia({
       name: 'openapi-redoc',
     });
 
-    if (env.OPENAPI_DOCS_ENABLED) {
-      const redocPage = () =>
-        new Response(renderRedocHtml('API', SPEC_PATH), {
-          headers: { 'content-type': 'text/html; charset=utf8' },
-        });
-      plugin.get(DOCS_PATH, { detail: { hide: true } }, redocPage);
-    }
+    plugin.get(DOCS_PATH, { detail: { hide: true } }, () => {
+      if (!env.OPENAPI_ENABLED || !env.OPENAPI_DOCS_ENABLED) {
+        throw new NotFoundError('Resource not found');
+      }
+      return new Response(renderRedocHtml('API', SPEC_PATH), {
+        headers: { 'content-type': 'text/html; charset=utf8' },
+      });
+    });
 
     plugin.get(SPEC_PATH, { detail: { hide: true } }, function openAPISchema() {
+      if (!env.OPENAPI_ENABLED) {
+        throw new NotFoundError('Resource not found');
+      }
       const routeKey = host.routes.map((r) => `${r.method}:${r.path}`).join('|');
       if (routeKey === cachedKey && cachedSchema) {
         return cachedSchema;
