@@ -9,6 +9,7 @@ import {
 } from '@/lib/admin-account';
 import { parseSeedCount } from '@/lib/cli-commands';
 import { ConflictError } from '@/lib/errors';
+import { registerShutdownHandlers } from '@/lib/shutdown';
 import { createMemoryAuthStore } from './helpers/memory-repos';
 
 describe('admin account & CLI validation', () => {
@@ -21,12 +22,14 @@ describe('admin account & CLI validation', () => {
     expect(() => parseAdminRole('user')).toThrow();
   });
 
-  it('reuses Zod field validators for CLI prompts and rejects invalid input before DB access', async () => {
+  it('reuses TypeBox field validators for CLI prompts and rejects invalid input before DB access', async () => {
     expect(validateAdminEmail('bad')).toBeDefined();
     expect(validateAdminEmail(' Admin@Example.com ')).toBeUndefined();
     expect(validateAdminName('   ')).toBeDefined();
+    expect(validateAdminName('a'.repeat(101))).toBe('Display name must be at most 100 characters');
     expect(validateAdminName('Admin')).toBeUndefined();
     expect(validateAdminPassword('short')).toBeDefined();
+    expect(validateAdminPassword('        ')).toBeDefined();
     expect(validateAdminPassword('password123')).toBeUndefined();
     expect(() => validateAdminInput({ email: 'bad', name: 'A', password: 'password123' })).toThrow();
 
@@ -55,5 +58,19 @@ describe('admin account & CLI validation', () => {
       authStore.repo,
     );
     expect(duplicate.created).toBe(false);
+  });
+
+  it('runs shutdown cleanup at most once across concurrent calls', async () => {
+    let calls = 0;
+    const controller = registerShutdownHandlers('Test', async () => {
+      calls += 1;
+      await Bun.sleep(10);
+    });
+    try {
+      await Promise.all([controller.runCleanup(), controller.runCleanup()]);
+      expect(calls).toBe(1);
+    } finally {
+      controller.dispose();
+    }
   });
 });

@@ -1,0 +1,80 @@
+import { desc, eq } from 'drizzle-orm';
+import { type Database, getDb } from '@/db';
+import { isPgUniqueViolation } from '@/db/errors';
+import { type <%= it.modelName %>, type New<%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
+import { ConflictError } from '@/lib/errors';
+
+export type <%= it.singularPascal %>UpdatePatch = Partial<Omit<New<%= it.modelName %>, 'id' | 'createdAt'>>;
+
+export interface <%= it.singularPascal %>Repository {
+  list(params: { limit: number; offset: number }): Promise<{ rows: <%= it.modelName %>[]; total: number }>;
+  findById(id: string): Promise<<%= it.modelName %> | null>;
+  create(input: New<%= it.modelName %>): Promise<<%= it.modelName %>>;
+  update(id: string, patch: <%= it.singularPascal %>UpdatePatch): Promise<<%= it.modelName %> | null>;
+  delete(id: string): Promise<boolean>;
+}
+
+async function withUniqueConflict<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (isPgUniqueViolation(error)) {
+      throw new ConflictError('<%= it.singularPascal %> already exists');
+    }
+    throw error;
+  }
+}
+
+export function createDrizzle<%= it.pluralPascal %>Repository(getDbInstance: () => Database): <%= it.singularPascal %>Repository {
+  return {
+    async list({ limit, offset }) {
+      const db = getDbInstance();
+      const [total, rows] = await Promise.all([
+        db.$count(<%= it.tableExport %>),
+        db
+          .select()
+          .from(<%= it.tableExport %>)
+          .orderBy(desc(<%= it.tableExport %>.createdAt), desc(<%= it.tableExport %>.id))
+          .limit(limit)
+          .offset(offset),
+      ]);
+      return { rows, total };
+    },
+    async findById(id) {
+      const rows = await getDbInstance()
+        .select()
+        .from(<%= it.tableExport %>)
+        .where(eq(<%= it.tableExport %>.id, id))
+        .limit(1);
+      return rows[0] ?? null;
+    },
+    async create(input) {
+      return withUniqueConflict(async () => {
+        const [created] = await getDbInstance().insert(<%= it.tableExport %>).values(input).returning();
+        if (!created) {
+          throw new Error('Failed to insert <%= it.singularCamel %> record');
+        }
+        return created;
+      });
+    },
+    async update(id, patch) {
+      return withUniqueConflict(async () => {
+        const [updated] = await getDbInstance()
+          .update(<%= it.tableExport %>)
+          .set(patch)
+          .where(eq(<%= it.tableExport %>.id, id))
+          .returning();
+        return updated ?? null;
+      });
+    },
+    async delete(id) {
+      const deleted = await getDbInstance()
+        .delete(<%= it.tableExport %>)
+        .where(eq(<%= it.tableExport %>.id, id))
+        .returning({ id: <%= it.tableExport %>.id });
+      return deleted.length > 0;
+    },
+  };
+}
+
+export const <%= it.singularCamel %>Repo = createDrizzle<%= it.pluralPascal %>Repository(getDb);

@@ -1,8 +1,9 @@
-import { Elysia, ElysiaStatus } from 'elysia';
+import { Elysia } from 'elysia';
 import { round } from 'es-toolkit';
 import { REQUEST_ID_HEADER, isObservabilityExempt } from '@/constants';
 import { generateUuidV7 } from '@/lib/crypto';
 import { createRequestLogger } from '@/lib/logger';
+import { resolveResponseStatus } from '@/lib/request';
 import { getCurrentSpan } from '@/lib/telemetry';
 
 const SAFE_REQUEST_ID_RE = /^[\w.:-]{1,128}$/u;
@@ -20,38 +21,20 @@ export function getRequestId(request: Request): string {
   return id;
 }
 
-function resolveResponseStatus(responseValue: unknown, setStatus: unknown): number {
-  if (responseValue instanceof ElysiaStatus) {
-    return responseValue.status;
-  }
-  if (responseValue instanceof Response) {
-    return responseValue.status;
-  }
-  return typeof setStatus === 'number' ? setStatus : 200;
-}
-
 export const requestIdPlugin = new Elysia({ name: 'request-id' })
   .onRequest(({ request, set }) => {
     const requestId = getRequestId(request);
     requestStartTimes.set(request, performance.now());
     set.headers[REQUEST_ID_HEADER] = requestId;
   })
-  .derive('global', ({ request }) => {
-    const requestId = getRequestId(request);
-    const traceId = getCurrentSpan()?.spanContext().traceId;
-    return {
-      requestId,
-      log: createRequestLogger(requestId, traceId),
-    };
-  })
   .onAfterResponse('global', ({ request, responseValue, set }) => {
     const start = requestStartTimes.get(request);
     const durationMs = start !== undefined ? round(performance.now() - start, 2) : 0;
     const statusCode = resolveResponseStatus(responseValue, set.status);
-    if (isObservabilityExempt(request, statusCode)) {
+    const { pathname } = new URL(request.url);
+    if (isObservabilityExempt(request, statusCode, pathname)) {
       return;
     }
-    const { pathname } = new URL(request.url);
     const requestId = getRequestId(request);
     const traceId = getCurrentSpan()?.spanContext().traceId;
     const log = createRequestLogger(requestId, traceId);

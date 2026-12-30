@@ -7,9 +7,12 @@ import { PERMISSIONS, type Permission, hasPermission } from '@/lib/authz';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ForbiddenError, NotFoundError, ValidationFailedError } from '@/lib/errors';
 import { checkDeclaredFileType, sanitizeFileName } from '@/lib/file';
+import { getAppLogger } from '@/lib/logger';
 import { type PaginatedResponse, buildPaginatedResponse, normalizePagination } from '@/lib/pagination';
 import { getServices } from '@/services';
 import * as MediaModel from './model';
+
+const log = getAppLogger('media');
 
 function todayKeyPrefix(): string {
   return format(new Date(), 'yyyy/MM/dd', { in: utc });
@@ -162,9 +165,15 @@ export async function getById(actor: { id: string; role: UserRole }, id: string)
 export async function remove(actor: { id: string; role: UserRole }, id: string): Promise<void> {
   const { mediaRepo, storage } = getServices();
   const row = await getOwnedOrPermitted(actor, id, PERMISSIONS.MEDIA_DELETE_ANY);
-  await storage.deleteObject(row.key);
+  // 先删数据库记录再删对象存储，避免并发删除返回 404 时误删或产生悬空元数据
   const deleted = await mediaRepo.delete(id);
   if (!deleted) {
     throw new NotFoundError('Media not found');
+  }
+  try {
+    await storage.deleteObject(row.key);
+  } catch (error) {
+    // 数据库记录已删除，记录孤儿对象告警供后续清理，不向客户端返回易引起重复重试的 502
+    log.warn('Failed to delete object from storage after DB removal', { err: error, mediaId: id, key: row.key });
   }
 }

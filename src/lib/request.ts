@@ -1,3 +1,5 @@
+import { ElysiaStatus } from 'elysia';
+
 export interface ServerWithRequestIp {
   requestIP?: (req: Request) => { address?: string } | null;
 }
@@ -33,4 +35,15 @@ export function extractBearerToken(headerValue: string | null): string | undefin
   }
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
   return match?.[1]?.trim() || undefined;
+}
+
+/** 统一从 ElysiaStatus / Response / set.status 解析最终 HTTP 状态码 */
+export function resolveResponseStatus(responseValue: unknown, setStatus: unknown): number {
+  if (responseValue instanceof ElysiaStatus) {
+    return responseValue.status;
+  }
+  if (responseValue instanceof Response) {
+    return responseValue.status;
+  }
+  return typeof setStatus === 'number' ? setStatus : 200;
 }

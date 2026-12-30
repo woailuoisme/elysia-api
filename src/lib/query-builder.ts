@@ -3,6 +3,7 @@ import { isValid, parseISO } from 'date-fns';
 import { type SQL, and, asc, desc, eq, gt, gte, ilike, inArray, lt, lte, ne, or } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { pick, uniq } from 'es-toolkit';
+import { UUID_REGEX } from '@/constants';
 import { BadRequestError } from '@/lib/errors';
 
 export type FilterFieldType = 'text' | 'enum' | 'boolean' | 'uuid' | 'date';
@@ -174,6 +175,13 @@ export function parseQueryString(urlOrQuery: string, config: QueryBuilderConfig)
         for (const item of values) {
           if (!fieldConfig.enumValues.includes(item)) {
             throw new BadRequestError(`Invalid enum filter value "${item}" for "${field}"`);
+          }
+        }
+      }
+      if (fieldConfig.type === 'uuid') {
+        for (const item of values) {
+          if (!UUID_REGEX.test(item)) {
+            throw new BadRequestError(`Invalid uuid filter value "${item}" for "${field}"`);
           }
         }
       }

@@ -1,4 +1,4 @@
-import { type SQL, and, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from '@/db';
 import { isPgUniqueViolation } from '@/db/errors';
 import {
@@ -8,7 +8,15 @@ import {
   refreshSessions,
   verificationTokens,
 } from '@/db/schema/auth';
-import { type NewUserRow, type UserRole, type UserRow, type UserStatus, users } from '@/db/schema/users';
+import {
+  type NewUserRow,
+  PUBLIC_USER_COLUMNS,
+  type PublicUserRow,
+  type UserRole,
+  type UserRow,
+  type UserStatus,
+  users,
+} from '@/db/schema/users';
 import { ConflictError } from '@/lib/errors';
 
 export interface UserPatchInput {
@@ -22,12 +30,21 @@ export interface UserPatchInput {
   bumpSessionVersion?: boolean;
 }
 
+export interface VerificationTokenInsertInput {
+  id: string;
+  userId: string;
+  purpose: VerificationPurpose;
+  tokenHash: string;
+  expiresAt: Date;
+}
+
 export interface AuthRepository {
   withTransaction<T>(fn: (txRepo: AuthRepository) => Promise<T>): Promise<T>;
   findUserByEmail(email: string): Promise<UserRow | null>;
   findUserById(id: string): Promise<UserRow | null>;
+  findPublicUserById(id: string): Promise<PublicUserRow | null>;
   createUser(input: NewUserRow): Promise<UserRow>;
-  updateUser(id: string, patch: UserPatchInput): Promise<UserRow | null>;
+  updateUser(id: string, patch: UserPatchInput, options?: { requireActive?: boolean }): Promise<UserRow | null>;
   deleteUser(id: string): Promise<boolean>;
   createRefreshSession(input: {
     id: string;
@@ -37,17 +54,13 @@ export interface AuthRepository {
     userAgent: string | null;
     ip: string | null;
   }): Promise<RefreshSessionRow>;
-  findRefreshSessionByHash(tokenHash: string): Promise<RefreshSessionRow | null>;
+  /** 单次 JOIN 读取刷新会话与对应用户，减少刷新接口数据库往返 */
+  findRefreshSessionWithUserByHash(tokenHash: string): Promise<{ session: RefreshSessionRow; user: UserRow } | null>;
   /** 原子吊销尚未吊销的刷新会话（传入 userId 时同时校验归属）；返回 true 表示成功抢占 */
   revokeRefreshSessionByHash(tokenHash: string, revokedAt: Date, userId?: string): Promise<boolean>;
   revokeAllUserSessions(userId: string, revokedAt: Date): Promise<void>;
-  createVerificationToken(input: {
-    id: string;
-    userId: string;
-    purpose: VerificationPurpose;
-    tokenHash: string;
-    expiresAt: Date;
-  }): Promise<VerificationTokenRow>;
+  /** 批量原子写入验证令牌/OTP，避免双写部分成功产生孤立记录 */
+  createVerificationTokens(inputs: readonly VerificationTokenInsertInput[]): Promise<VerificationTokenRow[]>;
   /** 原子消费未使用且未过期的验证令牌/OTP，防止并发双重消费 */
   consumeVerificationToken(
     tokenHash: string,
@@ -56,7 +69,7 @@ export interface AuthRepository {
   ): Promise<VerificationTokenRow | null>;
   /** 作废指定用户与用途下其余尚未使用的一次性验证凭证 */
   invalidateUserVerificationTokens(userId: string, purpose: VerificationPurpose, usedAt: Date): Promise<void>;
-  deleteVerificationTokenById(id: string): Promise<void>;
+  deleteVerificationTokensByIds(ids: readonly string[]): Promise<void>;
   deleteExpiredRecords(now: Date): Promise<{ sessions: number; tokens: number }>;
 }
 
@@ -76,34 +89,12 @@ async function withUniqueEmailConflict<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function buildUserUpdateSet(patch: UserPatchInput): UserUpdateSet {
-  const updateSet: UserUpdateSet = {
+  const { bumpSessionVersion, ...fields } = patch;
+  return {
+    ...fields,
+    ...(bumpSessionVersion ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}),
     updatedAt: new Date(),
   };
-  if (patch.name !== undefined) {
-    updateSet.name = patch.name;
-  }
-  if (patch.bio !== undefined) {
-    updateSet.bio = patch.bio;
-  }
-  if (patch.email !== undefined) {
-    updateSet.email = patch.email;
-  }
-  if (patch.role !== undefined) {
-    updateSet.role = patch.role;
-  }
-  if (patch.status !== undefined) {
-    updateSet.status = patch.status;
-  }
-  if (patch.emailVerifiedAt !== undefined) {
-    updateSet.emailVerifiedAt = patch.emailVerifiedAt;
-  }
-  if (patch.passwordHash !== undefined) {
-    updateSet.passwordHash = patch.passwordHash;
-  }
-  if (patch.bumpSessionVersion) {
-    updateSet.sessionVersion = sql`${users.sessionVersion} + 1`;
-  }
-  return updateSet;
 }
 
 export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository {
@@ -119,6 +110,10 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
       const rows = await getDb().select().from(users).where(eq(users.id, id)).limit(1);
       return rows[0] ?? null;
     },
+    async findPublicUserById(id) {
+      const rows = await getDb().select(PUBLIC_USER_COLUMNS).from(users).where(eq(users.id, id)).limit(1);
+      return rows[0] ?? null;
+    },
     async createUser(input) {
       return withUniqueEmailConflict(async () => {
         const [created] = await getDb().insert(users).values(input).returning();
@@ -128,12 +123,16 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
         return created;
       });
     },
-    async updateUser(id, patch) {
+    async updateUser(id, patch, options) {
       return withUniqueEmailConflict(async () => {
+        const conditions = [eq(users.id, id)];
+        if (options?.requireActive) {
+          conditions.push(eq(users.status, 'active'));
+        }
         const [updated] = await getDb()
           .update(users)
           .set(buildUserUpdateSet(patch))
-          .where(eq(users.id, id))
+          .where(and(...conditions))
           .returning();
         return updated ?? null;
       });
@@ -149,10 +148,11 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
       }
       return created;
     },
-    async findRefreshSessionByHash(tokenHash) {
+    async findRefreshSessionWithUserByHash(tokenHash) {
       const rows = await getDb()
-        .select()
+        .select({ session: refreshSessions, user: users })
         .from(refreshSessions)
+        .innerJoin(users, eq(refreshSessions.userId, users.id))
         .where(eq(refreshSessions.tokenHash, tokenHash))
         .limit(1);
       return rows[0] ?? null;
@@ -175,12 +175,14 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
         .set({ revokedAt })
         .where(and(eq(refreshSessions.userId, userId), isNull(refreshSessions.revokedAt)));
     },
-    async createVerificationToken(input) {
-      const [created] = await getDb().insert(verificationTokens).values(input).returning();
-      if (!created) {
-        throw new Error('Failed to insert verification token');
+    async createVerificationTokens(inputs) {
+      if (inputs.length === 0) {
+        return [];
       }
-      return created;
+      return getDb()
+        .insert(verificationTokens)
+        .values([...inputs])
+        .returning();
     },
     async consumeVerificationToken(tokenHash, purpose, now) {
       const [consumed] = await getDb()
@@ -209,18 +211,26 @@ export function createDrizzleAuthRepository(getDb: () => AuthDb): AuthRepository
           ),
         );
     },
-    async deleteVerificationTokenById(id) {
-      await getDb().delete(verificationTokens).where(eq(verificationTokens.id, id));
+    async deleteVerificationTokensByIds(ids) {
+      if (ids.length === 0) {
+        return;
+      }
+      await getDb()
+        .delete(verificationTokens)
+        .where(inArray(verificationTokens.id, [...ids]));
     },
     async deleteExpiredRecords(now) {
-      const deletedSessions = await getDb()
-        .delete(refreshSessions)
-        .where(or(lt(refreshSessions.expiresAt, now), isNotNull(refreshSessions.revokedAt)))
-        .returning({ id: refreshSessions.id });
-      const deletedTokens = await getDb()
-        .delete(verificationTokens)
-        .where(or(lt(verificationTokens.expiresAt, now), isNotNull(verificationTokens.usedAt)))
-        .returning({ id: verificationTokens.id });
+      const db = getDb();
+      const [deletedSessions, deletedTokens] = await Promise.all([
+        db
+          .delete(refreshSessions)
+          .where(or(lt(refreshSessions.expiresAt, now), isNotNull(refreshSessions.revokedAt)))
+          .returning({ id: refreshSessions.id }),
+        db
+          .delete(verificationTokens)
+          .where(or(lt(verificationTokens.expiresAt, now), isNotNull(verificationTokens.usedAt)))
+          .returning({ id: verificationTokens.id }),
+      ]);
       return {
         sessions: deletedSessions.length,
         tokens: deletedTokens.length,

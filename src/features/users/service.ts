@@ -2,27 +2,30 @@ import { NotFoundError } from '@/lib/errors';
 import { getServices } from '@/services';
 import * as UsersModel from './model';
 
-export async function getMe(userId: string): Promise<UsersModel.MeGet['Response']> {
-  const user = await getServices().authRepo.findUserById(userId);
+export async function findActivePublicUser(userId: string): Promise<UsersModel.PublicUser> {
+  const user = await getServices().authRepo.findPublicUserById(userId);
   if (!user || user.status !== 'active') {
     throw new NotFoundError('User not found');
   }
   return UsersModel.toPublicUser(user);
 }
 
+export async function getMe(userId: string): Promise<UsersModel.MeGet['Response']> {
+  return findActivePublicUser(userId);
+}
+
 export async function updateMe(
   userId: string,
   input: UsersModel.MePatch['Body'],
 ): Promise<UsersModel.MePatch['Response']> {
-  const { authRepo } = getServices();
-  const existing = await authRepo.findUserById(userId);
-  if (!existing || existing.status !== 'active') {
-    throw new NotFoundError('User not found');
-  }
-  const updated = await authRepo.updateUser(userId, {
-    ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-    ...(input.bio !== undefined ? { bio: input.bio } : {}),
-  });
+  const updated = await getServices().authRepo.updateUser(
+    userId,
+    {
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.bio !== undefined ? { bio: input.bio } : {}),
+    },
+    { requireActive: true },
+  );
   if (!updated) {
     throw new NotFoundError('User not found');
   }

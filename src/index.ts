@@ -1,14 +1,15 @@
-import { defineCommand, runMain } from 'citty';
+import { Command } from 'commander';
 import { inAotBuild } from 'elysia';
 import {
-  ADMIN_CREATE_ARGS,
-  MIGRATE_ARGS,
-  SEED_ARGS,
   executeAdminCreate,
   executeMigrate,
   executeSeed,
+  withMigrateOptions,
+  withSeedOptions,
 } from '@/lib/cli-commands';
 import { name as APP_NAME, version as APP_VERSION } from '../package.json';
+
+export type { App } from './app';
 
 async function startServer(): Promise<void> {
   const [{ app }, { env }, { logger }, { registerShutdownHandlers }] = await Promise.all([
@@ -18,16 +19,10 @@ async function startServer(): Promise<void> {
     import('@/lib/shutdown'),
   ]);
 
-  let cleanupPromise: Promise<void> | undefined;
-  const cleanup = (): Promise<void> => {
-    cleanupPromise ??= (async () => {
-      await app.stop();
-    })();
-    return cleanupPromise;
-  };
-
   // 在迁移与监听前注册信号处理，确保启动窗口收到 SIGINT/SIGTERM 也能幂等清理资源
-  const signals = registerShutdownHandlers('Server', cleanup);
+  const signals = registerShutdownHandlers('Server', async () => {
+    await app.stop();
+  });
 
   try {
     if (env.AUTO_MIGRATE) {
@@ -48,57 +43,49 @@ async function startServer(): Promise<void> {
     );
   } catch (error) {
     signals.dispose();
-    await cleanup();
+    await signals.runCleanup();
     throw error;
   }
 }
 
-const serveCommand = defineCommand({
-  meta: { name: 'serve', description: 'Start the HTTP API server (default)' },
-  run: () => startServer(),
-});
+const program = new Command()
+  .name(APP_NAME)
+  .version(APP_VERSION)
+  .description('Elysia v2 API server, BullMQ worker, and runtime operational commands');
 
-const workerCommand = defineCommand({
-  meta: { name: 'worker', description: 'Start the BullMQ queue and scheduler worker' },
-  async run() {
+program.command('serve', { isDefault: true }).description('Start the HTTP API server (default)').action(startServer);
+
+program
+  .command('worker')
+  .description('Start the BullMQ queue and scheduler worker')
+  .action(async () => {
     const { startWorker } = await import('@/worker');
     await startWorker();
-  },
+  });
+
+withMigrateOptions(
+  program.command('migrate').alias('db:migrate').description('Apply pending Drizzle database migrations'),
+).action(async (options: { folder: string }) => {
+  await executeMigrate(options.folder);
 });
 
-const migrateCommand = defineCommand({
-  meta: { name: 'migrate', description: 'Apply pending Drizzle database migrations' },
-  args: MIGRATE_ARGS,
-  async run({ args }) {
-    await executeMigrate(args.folder);
-  },
+withSeedOptions(
+  program.command('seed').alias('db:seed').description('Seed superadmin and optional fake users via drizzle-seed'),
+).action(async (options: { count: string }) => {
+  const result = await executeSeed(options.count);
+  const { logger } = await import('@/lib/logger');
+  logger.info('Database seed completed', result);
 });
 
-const seedCommand = defineCommand({
-  meta: { name: 'seed', description: 'Seed superadmin and optional fake users via drizzle-seed' },
-  args: SEED_ARGS,
-  async run({ args }) {
-    const result = await executeSeed(args.count);
-    const { logger } = await import('@/lib/logger');
-    logger.info('Database seed completed', result);
-  },
-});
-
-const adminCreateCommand = defineCommand({
-  meta: { name: 'admin:create', description: 'Create an admin or superadmin account (non-interactive)' },
-  args: {
-    email: { ...ADMIN_CREATE_ARGS.email, required: true },
-    name: { ...ADMIN_CREATE_ARGS.name, required: true },
-    password: { ...ADMIN_CREATE_ARGS.password, required: true },
-    role: ADMIN_CREATE_ARGS.role,
-  },
-  async run({ args }) {
-    const result = await executeAdminCreate({
-      email: args.email,
-      name: args.name,
-      password: args.password,
-      role: args.role,
-    });
+program
+  .command('admin:create')
+  .description('Create an admin or superadmin account (non-interactive)')
+  .requiredOption('--email <email>', 'Admin email address')
+  .requiredOption('--name <name>', 'Display name')
+  .requiredOption('--password <password>', 'Password (min 8 chars)')
+  .option('--role <role>', 'Role: admin | superadmin', 'admin')
+  .action(async (options: { email: string; name: string; password: string; role: string }) => {
+    const result = await executeAdminCreate(options);
     const { logger } = await import('@/lib/logger');
     if (!result.created) {
       logger.error('Admin user already exists', { email: result.email });
@@ -106,27 +93,12 @@ const adminCreateCommand = defineCommand({
       return;
     }
     logger.info('Admin account created', { email: result.email, role: result.role });
-  },
-});
-
-const main = defineCommand({
-  meta: {
-    name: APP_NAME,
-    version: APP_VERSION,
-    description: 'Elysia v2 API server, BullMQ worker, and runtime operational commands',
-  },
-  default: 'serve',
-  subCommands: {
-    serve: serveCommand,
-    worker: workerCommand,
-    migrate: migrateCommand,
-    'db:migrate': migrateCommand,
-    seed: seedCommand,
-    'db:seed': seedCommand,
-    'admin:create': adminCreateCommand,
-  },
-});
+  });
 
 if (import.meta.main && !inAotBuild()) {
-  void runMain(main);
+  program.parseAsync(process.argv).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  });
 }

@@ -86,7 +86,7 @@ async function setupSeededApp() {
     return ((await res.json()) as { accessToken: string }).accessToken;
   };
 
-  return { app, storage, superAdmin, admin, regular, login };
+  return { app, authStore, mediaRepo, storage, superAdmin, admin, regular, login };
 }
 
 describe('users, admin, and media features', () => {
@@ -95,7 +95,7 @@ describe('users, admin, and media features', () => {
   });
 
   it('supports 3-state PATCH semantics on /v1/users/me', async () => {
-    const { app, login } = await setupSeededApp();
+    const { app, authStore, login } = await setupSeededApp();
     const token = await login('user@example.com', 'UserPass123!');
 
     // 仅更新 name，缺省 bio 保持原值
@@ -120,7 +120,7 @@ describe('users, admin, and media features', () => {
     expect(p2.status).toBe(200);
     expect(await p2.json()).toMatchObject({ name: 'Ada', bio: null });
 
-    // 多余未知字段被严格模式拒绝 422
+    // 多余未知字段与纯空白姓名均被严格模式拒绝 422
     const p3 = await app.handle(
       new Request('http://localhost/v1/users/me', {
         method: 'PATCH',
@@ -129,6 +129,29 @@ describe('users, admin, and media features', () => {
       }),
     );
     expect(p3.status).toBe(422);
+
+    const blankNameRes = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: '   ' }),
+      }),
+    );
+    expect(blankNameRes.status).toBe(422);
+
+    // 禁用用户执行 PATCH /v1/users/me 返回 404（原子 requireActive 条件）
+    const meUser = await authStore.repo.findUserByEmail('user@example.com');
+    if (meUser) {
+      await authStore.repo.updateUser(meUser.id, { status: 'disabled' });
+    }
+    const disabledPatch = await app.handle(
+      new Request('http://localhost/v1/users/me', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: 'Ghost' }),
+      }),
+    );
+    expect(disabledPatch.status).toBe(404);
   });
 
   it('handles admin listing, query-builder, excel export, permission checks, and live revocation', async () => {
@@ -202,6 +225,23 @@ describe('users, admin, and media features', () => {
     );
     expect(forbiddenDel.status).toBe(403);
 
+    // 非法 UUID :id 与邮箱唯一冲突
+    const badIdRes = await app.handle(
+      new Request('http://localhost/v1/admin/users/not-a-uuid', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      }),
+    );
+    expect(badIdRes.status).toBe(422);
+
+    const conflictEmailRes = await app.handle(
+      new Request(`http://localhost/v1/admin/users/${regular.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ email: admin.email }),
+      }),
+    );
+    expect(conflictEmailRes.status).toBe(409);
+
     // superadmin 降级 admin → 原 admin accessToken 立即失效（实时查库）
     const demoteRes = await app.handle(
       new Request(`http://localhost/v1/admin/users/${admin.id}`, {
@@ -230,7 +270,7 @@ describe('users, admin, and media features', () => {
   });
 
   it('validates real file MIME type with file-type and supports upload/list/delete', async () => {
-    const { app, storage, login } = await setupSeededApp();
+    const { app, mediaRepo, storage, login } = await setupSeededApp();
     const token = await login('user@example.com', 'UserPass123!');
 
     // 伪装成 PNG 的文本应被 file-type 检测拒绝（422）
@@ -276,7 +316,19 @@ describe('users, admin, and media features', () => {
     );
     expect(detailRes.status).toBe(200);
 
-    // 删除
+    // 删除：验证先删数据库再删对象存储，且数据库返回 false 时跳过对象删除
+    const callOrder: string[] = [];
+    const origDeleteDb = mediaRepo.delete.bind(mediaRepo);
+    const origDeleteObj = storage.deleteObject.bind(storage);
+    mediaRepo.delete = async (id) => {
+      callOrder.push('db');
+      return origDeleteDb(id);
+    };
+    storage.deleteObject = async (key) => {
+      callOrder.push('storage');
+      return origDeleteObj(key);
+    };
+
     const delRes = await app.handle(
       new Request(`http://localhost/v1/media/${created.id}`, {
         method: 'DELETE',
@@ -284,7 +336,18 @@ describe('users, admin, and media features', () => {
       }),
     );
     expect(delRes.status).toBe(204);
+    expect(callOrder).toEqual(['db', 'storage']);
     expect(storage.objects.has(created.key)).toBe(false);
+
+    callOrder.length = 0;
+    const missingDel = await app.handle(
+      new Request(`http://localhost/v1/media/${created.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(missingDel.status).toBe(404);
+    expect(callOrder).toEqual([]);
 
     // 预签名 PUT 直传（合法匹配 vs 扩展名/MIME 不匹配 vs 非法目录）
     const badMimePresign = await app.handle(

@@ -97,6 +97,7 @@ export function createAuthPlugin(options: AuthPluginOptions) {
     )
     .macro({
       requireAuth: {
+        detail: { security: [{ bearerAuth: [] }] },
         async derive({ request, accessJwt }) {
           const payload = await verifyAccessPayload(request, (jwtToken) => accessJwt.verify(jwtToken));
           const authUser: AuthPrincipal = {
@@ -109,12 +110,14 @@ export function createAuthPlugin(options: AuthPluginOptions) {
         },
       },
       requireAdmin: {
+        detail: { security: [{ bearerAuth: [] }] },
         async derive({ request, accessJwt }) {
           const adminUser = await verifyAdminFromRequest(request, (jwtToken) => accessJwt.verify(jwtToken));
           return { adminUser };
         },
       },
       requirePermission: (permission: Permission) => ({
+        detail: { security: [{ bearerAuth: [] }] },
         async derive({ request, accessJwt }) {
           const adminUser = await verifyAdminFromRequest(request, (jwtToken) => accessJwt.verify(jwtToken));
           await assertPermission(adminUser.role, permission);

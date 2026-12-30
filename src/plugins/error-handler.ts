@@ -1,6 +1,6 @@
 import { Elysia, NotFound, ParseError, ValidationError } from 'elysia';
 import { isProduction } from '@/config/env';
-import { ERROR_CODES, REQUEST_ID_HEADER } from '@/constants';
+import { ERROR_CODES, type ErrorCode, REQUEST_ID_HEADER } from '@/constants';
 import { AppError, formatValidationErrors, toErrorBody } from '@/lib/errors';
 import { getAppLogger } from '@/lib/logger';
 import { getRequestId } from '@/plugins/request-id';
@@ -25,9 +25,7 @@ function logRequestError(request: Request, message: string, error: unknown, extr
   });
 }
 
-const STATUS_ERROR_MAP: Readonly<
-  Record<number, { code: (typeof ERROR_CODES)[keyof typeof ERROR_CODES]; message: string }>
-> = {
+const STATUS_ERROR_MAP: Readonly<Record<number, { code: ErrorCode; message: string }>> = {
   405: { code: ERROR_CODES.METHOD_NOT_ALLOWED, message: 'Method not allowed' },
   413: { code: ERROR_CODES.REQUEST_TOO_LARGE, message: 'Request payload exceeds the allowed limit' },
   415: { code: ERROR_CODES.UNSUPPORTED_MEDIA_TYPE, message: 'Unsupported media type' },

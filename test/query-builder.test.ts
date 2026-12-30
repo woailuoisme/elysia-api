@@ -14,6 +14,7 @@ const usersTable = pgTable('users', {
 const config = {
   resource: 'users',
   filters: {
+    id: { type: 'uuid' as const, column: usersTable.id },
     name: { type: 'text' as const, column: usersTable.name },
     role: { type: 'enum' as const, column: usersTable.role, enumValues: ['user', 'admin'] as const },
     active: { type: 'boolean' as const, column: usersTable.active },
@@ -95,6 +96,10 @@ describe('query-builder', () => {
 
     const multiDateRange = parseQueryString('?filter[createdAt]=>=2026-01-01,2026-01-02', config);
     expect(() => buildDrizzleWhere(multiDateRange, config)).toThrow(BadRequestError);
+
+    expect(() => parseQueryString('?filter[id]=not-a-uuid', config)).toThrow(BadRequestError);
+    const validUuid = parseQueryString('?filter[id]=019572d4-a6c8-78b1-8cf0-281b94c032a1', config);
+    expect(buildDrizzleWhere(validUuid, config)).toBeDefined();
   });
 
   it('projects sparse fields safely', () => {

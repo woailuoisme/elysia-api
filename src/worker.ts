@@ -92,22 +92,16 @@ export async function startWorker(): Promise<void> {
     },
   );
 
-  let cleanupPromise: Promise<void> | undefined;
-  const cleanup = (): Promise<void> => {
-    cleanupPromise ??= (async () => {
-      await Promise.allSettled([mailWorker.close(), maintenanceWorker.close()]);
-      if (pendingCompensations.size > 0) {
-        await Promise.allSettled(pendingCompensations);
-      }
-      await closeQueues();
-      closeRedis();
-      await closeDatabase();
-    })();
-    return cleanupPromise;
-  };
-
-  // 先注册信号处理，确保启动阶段（如注册 scheduler）收到 SIGINT/SIGTERM 也能优雅关闭 worker
-  const signals = registerShutdownHandlers('Worker', cleanup);
+  // 先注册信号处理，确保启动阶段（如注册 scheduler）收到 SIGINT/SIGTERM 也能幂等关闭 worker
+  const signals = registerShutdownHandlers('Worker', async () => {
+    await Promise.allSettled([mailWorker.close(), maintenanceWorker.close()]);
+    if (pendingCompensations.size > 0) {
+      await Promise.allSettled(pendingCompensations);
+    }
+    await closeQueues();
+    closeRedis();
+    await closeDatabase();
+  });
 
   mailWorker.on('failed', (job, error) => {
     if (!job) {
@@ -148,7 +142,7 @@ export async function startWorker(): Promise<void> {
     await registerMaintenanceSchedulers();
   } catch (error) {
     signals.dispose();
-    await cleanup();
+    await signals.runCleanup();
     throw error;
   }
 

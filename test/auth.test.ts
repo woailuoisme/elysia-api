@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@/app';
 import { ERROR_CODES } from '@/constants';
 import { isPgUniqueViolation } from '@/db/errors';
+import { setUserPasswordAndRevoke } from '@/features/auth/service';
+import { NotFoundError } from '@/lib/errors';
 import { extractBearerToken, getClientIp } from '@/lib/request';
 import { configureServices, resetServices } from '@/services';
 import { createMemoryAuthStore, createMemoryMailer } from './helpers/memory-repos';
@@ -300,5 +302,30 @@ describe('auth lifecycle', () => {
     expect(isPgUniqueViolation({ code: '23505' })).toBe(true);
     expect(isPgUniqueViolation({ cause: { code: '23505' } })).toBe(true);
     expect(isPgUniqueViolation({ code: '22P02' })).toBe(false);
+
+    // 并发删除用户后执行 setUserPasswordAndRevoke 应抛出 NotFoundError（404）而非静默成功
+    await expect(setUserPasswordAndRevoke('019572d4-a6c8-78b1-8cf0-281b94c032a1', 'NewPass123!')).rejects.toThrow(
+      NotFoundError,
+    );
+
+    // refresh JOIN 命中被禁用用户时应吊销会话并返回 401
+    const raceUser = await authStore.repo.findUserByEmail('race@example.com');
+    const winningRes = refreshResults.find((r) => r.status === 200);
+    const activeRefreshToken = winningRes
+      ? ((await winningRes.json()) as { refreshToken: string }).refreshToken
+      : undefined;
+    expect(raceUser).toBeTruthy();
+    expect(activeRefreshToken).toBeTruthy();
+    if (raceUser) {
+      await authStore.repo.updateUser(raceUser.id, { status: 'disabled' });
+    }
+    const disabledRefresh = await app.handle(
+      new Request('http://localhost/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ refreshToken: activeRefreshToken }),
+      }),
+    );
+    expect(disabledRefresh.status).toBe(401);
   });
 });

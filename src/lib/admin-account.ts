@@ -1,4 +1,5 @@
-import { z } from 'zod';
+import { Type } from 'typebox';
+import { Value } from 'typebox/value';
 import { type AdminRole, isAdminRole } from '@/lib/authz';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError } from '@/lib/errors';
@@ -19,39 +20,32 @@ export interface AdminAccountInput {
   role: AdminRole;
 }
 
-const AdminEmailSchema = z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address'));
-const AdminNameSchema = z.string().trim().min(1, 'Display name is required');
-const AdminPasswordSchema = z.string().min(8, 'Password must be at least 8 characters');
-const AdminRoleSchema = z
-  .string()
-  .optional()
-  .transform((value) => value?.trim() || 'admin')
-  .refine(isAdminRole, { error: 'Expected "admin" or "superadmin"' });
-
-const AdminAccountSchema = z.strictObject({
-  email: AdminEmailSchema,
-  name: AdminNameSchema,
-  password: AdminPasswordSchema,
-  role: AdminRoleSchema,
-});
-
-function formatSchemaError(result: { error: z.ZodError }): string {
-  return result.error.issues[0]?.message ?? 'Invalid admin account input';
-}
+const AdminEmailSchema = Type.String({ format: 'email', maxLength: 255 });
+const AdminNameSchema = Type.String({ minLength: 1, maxLength: 100 });
+const AdminPasswordSchema = Type.String({ minLength: 8, maxLength: 128, pattern: '\\S' });
 
 export function validateAdminEmail(value: string | undefined): string | undefined {
-  const result = AdminEmailSchema.safeParse(value ?? '');
-  return result.success ? undefined : formatSchemaError(result);
+  const normalized = (value ?? '').trim().toLowerCase();
+  return Value.Check(AdminEmailSchema, normalized) ? undefined : 'Enter a valid email address';
 }
 
 export function validateAdminName(value: string | undefined): string | undefined {
-  const result = AdminNameSchema.safeParse(value ?? '');
-  return result.success ? undefined : formatSchemaError(result);
+  const normalized = (value ?? '').trim();
+  if (normalized.length > 100) {
+    return 'Display name must be at most 100 characters';
+  }
+  return Value.Check(AdminNameSchema, normalized) ? undefined : 'Display name is required';
 }
 
 export function validateAdminPassword(value: string | undefined): string | undefined {
-  const result = AdminPasswordSchema.safeParse(value ?? '');
-  return result.success ? undefined : formatSchemaError(result);
+  const raw = value ?? '';
+  if (raw.length < 8) {
+    return 'Password must be at least 8 characters';
+  }
+  if (raw.length > 128) {
+    return 'Password must be at most 128 characters';
+  }
+  return Value.Check(AdminPasswordSchema, raw) ? undefined : 'Password cannot be only whitespace';
 }
 
 export function parseAdminRole(raw: string | undefined): AdminRole {
@@ -63,11 +57,13 @@ export function parseAdminRole(raw: string | undefined): AdminRole {
 }
 
 export function validateAdminInput(raw: AdminAccountRawInput): AdminAccountInput {
-  const parsed = AdminAccountSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new Error(formatSchemaError(parsed));
+  const email = raw.email.trim().toLowerCase();
+  const name = raw.name.trim();
+  const error = validateAdminEmail(email) ?? validateAdminName(name) ?? validateAdminPassword(raw.password);
+  if (error) {
+    throw new Error(error);
   }
-  return parsed.data;
+  return { email, name, password: raw.password, role: parseAdminRole(raw.role) };
 }
 
 /** 原子插入管理员账户，依靠唯一约束处理并发冲突（不关闭全局数据库连接池） */

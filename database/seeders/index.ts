@@ -1,34 +1,36 @@
+import { eq } from 'drizzle-orm';
 import { reset, seed } from 'drizzle-seed';
 import type { Database } from '@/db';
 import { users } from '@/db/schema/users';
-import { createDrizzleAuthRepository } from '@/features/auth/repository';
 import { generateUuidV7 } from '@/lib/crypto';
 import { hashPassword } from '@/lib/password';
 
 export const seederTables = { users };
 
 export async function ensureSuperAdmin(db: Database): Promise<string> {
-  const repo = createDrizzleAuthRepository(() => db);
   const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@example.com';
   const password = process.env.SEED_ADMIN_PASSWORD?.trim() || 'Admin123456!';
-  const existing = await repo.findUserByEmail(email);
-  if (existing) {
+  // 先做轻量存在性判断避免重复执行 Argon2id；保留 onConflictDoNothing 处理并发竞争
+  if ((await db.$count(users, eq(users.email, email))) > 0) {
     return email;
   }
   const now = new Date();
-  await repo.createUser({
-    id: generateUuidV7(),
-    email,
-    passwordHash: await hashPassword(password),
-    name: 'System Admin',
-    bio: null,
-    role: 'superadmin',
-    status: 'active',
-    emailVerifiedAt: now,
-    sessionVersion: 1,
-    createdAt: now,
-    updatedAt: now,
-  });
+  await db
+    .insert(users)
+    .values({
+      id: generateUuidV7(),
+      email,
+      passwordHash: await hashPassword(password),
+      name: 'System Admin',
+      bio: null,
+      role: 'superadmin',
+      status: 'active',
+      emailVerifiedAt: now,
+      sessionVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing();
   return email;
 }
 

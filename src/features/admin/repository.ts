@@ -1,6 +1,6 @@
-import { count } from 'drizzle-orm';
+import { desc } from 'drizzle-orm';
 import type { Database } from '@/db';
-import { USER_ROLES, USER_STATUSES, type UserRow, users } from '@/db/schema/users';
+import { PUBLIC_USER_COLUMNS, type PublicUserRow, USER_ROLES, USER_STATUSES, users } from '@/db/schema/users';
 import {
   type ParsedQuerySpec,
   type QueryBuilderConfig,
@@ -8,7 +8,7 @@ import {
   buildDrizzleWhere,
 } from '@/lib/query-builder';
 
-export const ADMIN_USERS_QUERY_CONFIG: QueryBuilderConfig = {
+export const ADMIN_USERS_QUERY_CONFIG = {
   resource: 'users',
   filters: {
     email: { type: 'text', column: users.email },
@@ -25,18 +25,8 @@ export const ADMIN_USERS_QUERY_CONFIG: QueryBuilderConfig = {
   },
   defaultSort: ['-createdAt'],
   searchable: [users.email, users.name],
-  fields: {
-    id: users.id,
-    email: users.email,
-    name: users.name,
-    bio: users.bio,
-    role: users.role,
-    status: users.status,
-    emailVerifiedAt: users.emailVerifiedAt,
-    createdAt: users.createdAt,
-    updatedAt: users.updatedAt,
-  },
-};
+  fields: PUBLIC_USER_COLUMNS,
+} satisfies QueryBuilderConfig;
 
 export interface AdminUsersListQuery {
   parsed: ParsedQuerySpec;
@@ -45,27 +35,28 @@ export interface AdminUsersListQuery {
 }
 
 export interface AdminUsersLister {
-  list(query: AdminUsersListQuery): Promise<{ rows: UserRow[]; total: number }>;
+  list(query: AdminUsersListQuery): Promise<{ rows: PublicUserRow[]; total: number }>;
 }
 
 export function createDrizzleAdminUsersLister(getDb: () => Database): AdminUsersLister {
   return {
     async list({ parsed, limit, offset }) {
       const whereClause = buildDrizzleWhere(parsed, ADMIN_USERS_QUERY_CONFIG);
-      const orderBy = buildDrizzleOrderBy(parsed, ADMIN_USERS_QUERY_CONFIG);
+      const orderBy = [...buildDrizzleOrderBy(parsed, ADMIN_USERS_QUERY_CONFIG), desc(users.id)];
 
       const db = getDb();
-      const baseCountQuery = db.select({ total: count() }).from(users);
-      const baseRowsQuery = db.select().from(users);
-      const countQuery = whereClause ? baseCountQuery.where(whereClause) : baseCountQuery;
-      const filtered = whereClause ? baseRowsQuery.where(whereClause) : baseRowsQuery;
-      const ordered = orderBy.length > 0 ? filtered.orderBy(...orderBy) : filtered;
-      const [[countResult], rows] = await Promise.all([countQuery, ordered.limit(limit).offset(offset)]);
+      const [total, rows] = await Promise.all([
+        db.$count(users, whereClause),
+        db
+          .select(PUBLIC_USER_COLUMNS)
+          .from(users)
+          .where(whereClause)
+          .orderBy(...orderBy)
+          .limit(limit)
+          .offset(offset),
+      ]);
 
-      return {
-        rows,
-        total: countResult?.total ?? 0,
-      };
+      return { rows, total };
     },
   };
 }

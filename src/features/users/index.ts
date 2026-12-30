@@ -10,7 +10,7 @@ export const users = new Elysia({ name: 'users-routes', prefix: '/v1/users', tag
     {
       requireAuth: true,
       response: UsersModel.MeGet.Response,
-      detail: { summary: 'Get authenticated user profile', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Get authenticated user profile' },
     },
     ({ authUser }) => UsersService.getMe(authUser.id),
   )
@@ -20,7 +20,7 @@ export const users = new Elysia({ name: 'users-routes', prefix: '/v1/users', tag
       requireAuth: true,
       body: UsersModel.MePatch.Body,
       response: UsersModel.MePatch.Response,
-      detail: { summary: 'Update authenticated user profile (3-state PATCH)', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Update authenticated user profile (3-state PATCH)' },
     },
     ({ authUser, body }) => UsersService.updateMe(authUser.id, body),
   );

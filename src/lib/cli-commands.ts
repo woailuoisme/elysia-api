@@ -1,4 +1,4 @@
-import type { ArgsDef } from 'citty';
+import type { Command } from 'commander';
 import type { AdminAccountRawInput } from '@/lib/admin-account';
 import type { AdminRole } from '@/lib/authz';
 
@@ -13,20 +13,13 @@ export function parseSeedCount(raw: string | undefined): number {
   return value;
 }
 
-export const MIGRATE_ARGS = {
-  folder: { type: 'string', description: 'Migrations folder path', default: './database/migrations' },
-} as const satisfies ArgsDef;
+export function withMigrateOptions(command: Command): Command {
+  return command.option('--folder <path>', 'Migrations folder path', './database/migrations');
+}
 
-export const SEED_ARGS = {
-  count: { type: 'string', description: 'Number of fake regular users to generate', default: '0' },
-} as const satisfies ArgsDef;
-
-export const ADMIN_CREATE_ARGS = {
-  email: { type: 'string', description: 'Admin email address' },
-  name: { type: 'string', description: 'Display name' },
-  password: { type: 'string', description: 'Password (min 8 chars)' },
-  role: { type: 'string', description: 'Role: admin | superadmin', default: 'admin' },
-} as const satisfies ArgsDef;
+export function withSeedOptions(command: Command): Command {
+  return command.option('--count <number>', 'Number of fake regular users to generate', '0');
+}
 
 export async function executeMigrate(folder: string): Promise<void> {
   const [{ closeDatabase }, { runMigrations }] = await Promise.all([import('@/db'), import('@/db/migrate')]);

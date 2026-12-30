@@ -84,7 +84,7 @@ describe('mailer, queue, and worker', () => {
   it('compensates token records on final attempt and UnrecoverableError (finishedOn)', async () => {
     const authStore = createMemoryAuthStore();
     const deleteSpy = mock(async () => {});
-    authStore.repo.deleteVerificationTokenById = deleteSpy;
+    authStore.repo.deleteVerificationTokensByIds = deleteSpy;
     configureServices({ authRepo: authStore.repo });
 
     const message = { to: 'a@example.com', subject: 'hi', text: 'hi', html: '<p>hi</p>' };
@@ -108,7 +108,7 @@ describe('mailer, queue, and worker', () => {
     });
     expect(unrecoverable).toBe(true);
     expect(deleteSpy).toHaveBeenCalledTimes(1);
-    expect(deleteSpy).toHaveBeenCalledWith('t1');
+    expect(deleteSpy).toHaveBeenCalledWith(['t1']);
 
     const final = await compensateFinalEmailFailure({
       id: 'job-3',
@@ -118,21 +118,22 @@ describe('mailer, queue, and worker', () => {
       finishedOn: undefined,
     });
     expect(final).toBe(true);
-    expect(deleteSpy).toHaveBeenCalledTimes(3);
-    expect(deleteSpy).toHaveBeenCalledWith('t2');
-    expect(deleteSpy).toHaveBeenCalledWith('t3');
+    expect(deleteSpy).toHaveBeenCalledTimes(2);
+    expect(deleteSpy).toHaveBeenCalledWith(['t2', 't3']);
   });
 
   it('cleans up expired auth records on maintenance job', async () => {
     const authStore = createMemoryAuthStore();
     const now = new Date();
-    await authStore.repo.createVerificationToken({
-      id: 'expired-tok',
-      userId: 'u1',
-      purpose: 'verify_email',
-      tokenHash: 'hash-1',
-      expiresAt: new Date(now.getTime() - 10_000),
-    });
+    await authStore.repo.createVerificationTokens([
+      {
+        id: 'expired-tok',
+        userId: 'u1',
+        purpose: 'verify_email',
+        tokenHash: 'hash-1',
+        expiresAt: new Date(now.getTime() - 10_000),
+      },
+    ]);
     configureServices({ authRepo: authStore.repo });
 
     await processMaintenanceJob('unknown-job');

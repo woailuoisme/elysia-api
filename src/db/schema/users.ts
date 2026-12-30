@@ -36,3 +36,18 @@ export const users = pgTable(
 
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
+
+/** 公开用户列投影，防止列表/详情/导出查询把 passwordHash 与 sessionVersion 拉进内存 */
+export const PUBLIC_USER_COLUMNS = {
+  id: users.id,
+  email: users.email,
+  name: users.name,
+  bio: users.bio,
+  role: users.role,
+  status: users.status,
+  emailVerifiedAt: users.emailVerifiedAt,
+  createdAt: users.createdAt,
+  updatedAt: users.updatedAt,
+} as const;
+
+export type PublicUserRow = Omit<UserRow, 'passwordHash' | 'sessionVersion'>;

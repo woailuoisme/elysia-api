@@ -1,4 +1,4 @@
-import { count, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { Database } from '@/db';
 import { type MediaRow, type NewMediaRow, media } from '@/db/schema/media';
 
@@ -24,19 +24,19 @@ export function createDrizzleMediaRepository(getDb: () => Database): MediaReposi
     },
     async list({ ownerId, limit, offset }) {
       const db = getDb();
-      const countQuery = db.select({ total: count() }).from(media);
-      const rowsQuery = db.select().from(media);
-      const scopedCount = ownerId ? countQuery.where(eq(media.ownerId, ownerId)) : countQuery;
-      const scopedRows = ownerId ? rowsQuery.where(eq(media.ownerId, ownerId)) : rowsQuery;
-      const [[countResult], rows] = await Promise.all([
-        scopedCount,
-        scopedRows.orderBy(desc(media.createdAt)).limit(limit).offset(offset),
+      const whereClause = ownerId ? eq(media.ownerId, ownerId) : undefined;
+      const [total, rows] = await Promise.all([
+        db.$count(media, whereClause),
+        db
+          .select()
+          .from(media)
+          .where(whereClause)
+          .orderBy(desc(media.createdAt), desc(media.id))
+          .limit(limit)
+          .offset(offset),
       ]);
 
-      return {
-        rows,
-        total: countResult?.total ?? 0,
-      };
+      return { rows, total };
     },
     async delete(id) {
       const deleted = await getDb().delete(media).where(eq(media.id, id)).returning({ id: media.id });

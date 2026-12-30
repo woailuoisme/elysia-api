@@ -21,6 +21,7 @@ const log = getAppLogger('idempotency');
 export interface IdempotencyPluginOptions {
   ttlSeconds?: number;
   lockTtlMs?: number;
+  maxBodyBytes?: number;
   trustProxy?: boolean;
   store?: IdempotencyStore;
   resolveScope?: (request: Request, server?: ServerWithRequestIp | null) => string;
@@ -112,6 +113,7 @@ function defaultResolveScope(request: Request, server: ServerWithRequestIp | nul
 export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) {
   const ttlSeconds = options.ttlSeconds ?? env.IDEMPOTENCY_TTL_SECONDS;
   const lockTtlMs = options.lockTtlMs ?? IDEMPOTENCY_DEFAULTS.lockTtlMs;
+  const maxBodyBytes = options.maxBodyBytes ?? env.BODY_MAX_BYTES;
   const trustProxy = options.trustProxy ?? env.TRUST_PROXY;
   const store = options.store ?? new RedisIdempotencyStore();
   const resolveScope = options.resolveScope ?? ((request, server) => defaultResolveScope(request, server, trustProxy));
@@ -135,7 +137,7 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
       if (
         serialized.status >= 200 &&
         serialized.status < 400 &&
-        Buffer.byteLength(serialized.body, 'utf8') <= env.BODY_MAX_BYTES
+        Buffer.byteLength(serialized.body, 'utf8') <= maxBodyBytes
       ) {
         await store.set(
           pending.cacheKey,
@@ -158,7 +160,7 @@ export function createIdempotencyPlugin(options: IdempotencyPluginOptions = {}) 
 
   return new Elysia({
     name: 'idempotency',
-    seed: `${ttlSeconds}:${lockTtlMs}:${trustProxy ? '1' : '0'}`,
+    seed: `${ttlSeconds}:${lockTtlMs}:${maxBodyBytes}:${trustProxy ? '1' : '0'}`,
   })
     .onRequest(async ({ request, set, server, status }) => {
       const key = request.headers.get(IDEMPOTENCY_DEFAULTS.headerName)?.trim();

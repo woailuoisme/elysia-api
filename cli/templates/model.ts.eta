@@ -1,16 +1,39 @@
+<%
+const hasTextField = it.fields.some((field) => field.kind === 'text');
+const refinedFields = it.fields.filter((field) => field.kind === 'timestamp' || field.kind === 'text');
+const editableKeys = it.fields.map((field) => `'${field.name}'`).join(', ');
+%>
+import { createInsertSchema, createSelectSchema, createUpdateSchema } from 'drizzle-orm/typebox';
 import { t, type UnwrapModels, type UnwrapSchema } from 'elysia';
-import type { <%= it.modelName %> } from '@/db/schema/<%= it.pluralKebab %>';
+import { type <%= it.modelName %>, <%= it.tableExport %> } from '@/db/schema/<%= it.pluralKebab %>';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from '@/lib/pagination';
 
-export const <%= it.singularPascal %>Schema = t.Object({
-  id: t.String(),
-<% for (const field of it.fields) { %>
-  <%= field.name %>: <%= field.typeboxResource %>,
+const isoDateTime = () => t.String({ format: 'date-time' });
+<% if (hasTextField) { %>
+const nonEmptyText = (schema: Parameters<typeof t.String>[0]) => t.String({ ...schema, minLength: 1, pattern: '\\S' });
 <% } %>
-  createdAt: t.String({ format: 'date-time' }),
-  updatedAt: t.String({ format: 'date-time' }),
+
+export const <%= it.singularPascal %>Schema = createSelectSchema(<%= it.tableExport %>, {
+<% for (const field of refinedFields) { %>
+  <%= field.name %>: <%= field.kind === 'timestamp' ? 'isoDateTime' : 'nonEmptyText' %>,
+<% } %>
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime,
 });
 export type <%= it.singularPascal %> = UnwrapSchema<typeof <%= it.singularPascal %>Schema>;
+
+<% const writeRefinements = refinedFields.length > 0; %>
+const insertSchema = createInsertSchema(<%= it.tableExport %><% if (writeRefinements) { %>, {
+<% for (const field of refinedFields) { %>
+  <%= field.name %>: <%= field.kind === 'timestamp' ? 'isoDateTime' : 'nonEmptyText' %>,
+<% } %>
+}<% } %>);
+
+const updateSchema = createUpdateSchema(<%= it.tableExport %><% if (writeRefinements) { %>, {
+<% for (const field of refinedFields) { %>
+  <%= field.name %>: <%= field.kind === 'timestamp' ? 'isoDateTime' : 'nonEmptyText' %>,
+<% } %>
+}<% } %>);
 
 export function to<%= it.singularPascal %>(row: <%= it.modelName %>): <%= it.singularPascal %> {
   return {
@@ -27,9 +50,7 @@ export function to<%= it.singularPascal %>(row: <%= it.modelName %>): <%= it.sin
   };
 }
 
-const <%= it.singularPascal %>IdParams = t.Object({
-  id: t.String({ format: 'uuid' }),
-});
+const <%= it.singularPascal %>IdParams = t.Pick(<%= it.singularPascal %>Schema, ['id']);
 
 export const ListGet = {
   Query: PaginationQuerySchema,
@@ -44,28 +65,14 @@ export const ByIdGet = {
 export type ByIdGet = UnwrapModels<typeof ByIdGet>;
 
 export const Post = {
-  Body: t.Object(
-    {
-<% for (const field of it.fields) { %>
-      <%= field.name %>: <%= field.typeboxCreate %>,
-<% } %>
-    },
-    { additionalProperties: false },
-  ),
+  Body: t.Pick(insertSchema, [<%= editableKeys %>], { additionalProperties: false }),
   Response: <%= it.singularPascal %>Schema,
 };
 export type Post = UnwrapModels<typeof Post>;
 
 export const ByIdPatch = {
   Params: <%= it.singularPascal %>IdParams,
-  Body: t.Object(
-    {
-<% for (const field of it.fields) { %>
-      <%= field.name %>: <%= field.typeboxUpdate %>,
-<% } %>
-    },
-    { additionalProperties: false },
-  ),
+  Body: t.Pick(updateSchema, [<%= editableKeys %>], { additionalProperties: false }),
   Response: <%= it.singularPascal %>Schema,
 };
 export type ByIdPatch = UnwrapModels<typeof ByIdPatch>;

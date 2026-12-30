@@ -98,6 +98,15 @@ describe('app integration', () => {
     expect(spec.paths?.['/livez']).toBeDefined();
     expect(spec.paths?.['/readyz']).toBeDefined();
     expect(spec.paths?.['/favicon.ico']).toBeUndefined();
+    expect((spec.paths?.['/v1/users/me'] as { get?: { security?: unknown } } | undefined)?.get?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect((spec.paths?.['/v1/admin/auth/me'] as { get?: { security?: unknown } } | undefined)?.get?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect((spec.paths?.['/v1/admin/users'] as { get?: { security?: unknown } } | undefined)?.get?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
 
     const docsRes = await app.handle('http://localhost/docs');
     expect(docsRes.status).toBe(200);

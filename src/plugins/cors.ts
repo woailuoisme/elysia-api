@@ -18,9 +18,10 @@ function parseAllowedOrigins(raw: string): true | string[] {
 }
 
 export function createCorsPlugin() {
-  return new Elysia({ name: 'cors-config' }).use(
+  const origin = parseAllowedOrigins(env.CORS_ORIGINS);
+  return new Elysia({ name: 'cors-config', seed: Array.isArray(origin) ? origin.join(',') : 'all' }).use(
     cors({
-      origin: parseAllowedOrigins(env.CORS_ORIGINS),
+      origin,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
       allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'x-request-id', 'Idempotency-Key'],
       exposeHeaders: [

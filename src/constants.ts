@@ -66,8 +66,8 @@ export const RATE_LIMIT_EXEMPT_PATHS = new Set([
 export const RATE_LIMIT_AUTH_PREFIXES = AUTH_PREFIXES;
 
 /** 判断请求是否跳过访问日志、Server-Timing 与 OpenTelemetry 追踪（/favicon.ico 仅豁免预期的 GET/HEAD 204） */
-export function isObservabilityExempt(request: Request, statusCode?: number): boolean {
-  const { pathname } = new URL(request.url);
+export function isObservabilityExempt(request: Request, statusCode?: number, parsedPathname?: string): boolean {
+  const pathname = parsedPathname ?? new URL(request.url).pathname;
   if (HEALTH_PROBES.has(pathname)) {
     return true;
   }

@@ -34,7 +34,6 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       response: AdminModel.UsersGet.Response,
       detail: {
         summary: 'List users with pagination, filtering, sorting, and sparse fields',
-        security: [{ bearerAuth: [] }],
       },
     },
     ({ request }) => AdminService.listUsers(request.url, parsePaginationParams(request.url)),
@@ -47,7 +46,6 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       response: { 201: AdminModel.UsersPost.Response },
       detail: {
         summary: 'Create user as administrator',
-        security: [{ bearerAuth: [] }],
       },
     },
     async ({ adminUser, body, status }) => {
@@ -61,7 +59,6 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       requirePermission: PERMISSIONS.USERS_EXPORT,
       detail: {
         summary: 'Export users list as Excel (.xlsx) with formula injection neutralization',
-        security: [{ bearerAuth: [] }],
         responses: {
           200: {
             description: 'Excel workbook (.xlsx). Sets x-export-truncated: true if capped at 1000 rows.',
@@ -80,7 +77,7 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       if (truncated) {
         headers['x-export-truncated'] = 'true';
       }
-      return new Response(new Uint8Array(buffer), {
+      return new Response(buffer, {
         status: 200,
         headers,
       });
@@ -92,7 +89,7 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       requirePermission: PERMISSIONS.USERS_READ,
       params: AdminModel.UserByIdGet.Params,
       response: AdminModel.UserByIdGet.Response,
-      detail: { summary: 'Get user detail by ID', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Get user detail by ID' },
     },
     ({ params }) => AdminService.getUser(params.id),
   )
@@ -105,7 +102,6 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       response: AdminModel.UserByIdPatch.Response,
       detail: {
         summary: 'Update user (email/status/role change revokes active sessions)',
-        security: [{ bearerAuth: [] }],
       },
     },
     ({ adminUser, params, body }) => AdminService.updateUser(adminUser.role, params.id, body),
@@ -118,7 +114,6 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
       body: AdminModel.UserPasswordPatch.Body,
       detail: {
         summary: 'Reset user password and revoke all active sessions',
-        security: [{ bearerAuth: [] }],
       },
     },
     async ({ adminUser, params, body, status }) => {
@@ -131,7 +126,7 @@ export const admin = new Elysia({ name: 'admin-routes', prefix: '/v1/admin', tag
     {
       requirePermission: PERMISSIONS.USERS_DELETE,
       params: AdminModel.UserByIdDelete.Params,
-      detail: { summary: 'Delete user (superadmin only)', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Delete user (superadmin only)' },
     },
     async ({ adminUser, params, status }) => {
       await AdminService.deleteUser(adminUser.id, params.id);

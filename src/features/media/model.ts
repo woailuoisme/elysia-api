@@ -1,6 +1,8 @@
+import { createSelectSchema } from 'drizzle-orm/typebox';
 import { t, type UnwrapModels, type UnwrapSchema } from 'elysia';
+import { uniq } from 'es-toolkit';
 import { env } from '@/config/env';
-import type { MediaRow } from '@/db/schema/media';
+import { type MediaRow, media } from '@/db/schema/media';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from '@/lib/pagination';
 
 export const IMAGE_EXTENSION_MIME_MAP = {
@@ -21,32 +23,19 @@ export const MEDIA_EXTENSION_MIME_MAP = {
 
 export const SAFE_FOLDER_REGEX = /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/u;
 
-export const ALLOWED_MEDIA_MIME_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'image/avif',
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'text/plain',
-] as const;
-
+export const ALLOWED_MEDIA_MIME_TYPES = uniq(Object.values(MEDIA_EXTENSION_MIME_MAP));
 export const ALLOWED_MEDIA_EXTENSIONS = Object.keys(MEDIA_EXTENSION_MIME_MAP);
 export const ALLOWED_MEDIA_MIME_SET = new Set<string>(ALLOWED_MEDIA_MIME_TYPES);
 export const ALLOWED_IMAGE_EXTENSIONS = Object.keys(IMAGE_EXTENSION_MIME_MAP);
 export const ALLOWED_IMAGE_MIME_TYPES = new Set<string>(Object.values(IMAGE_EXTENSION_MIME_MAP));
 
+const mediaSelectSchema = createSelectSchema(media, {
+  createdAt: () => t.String({ format: 'date-time' }),
+});
+
 export const MediaResourceSchema = t.Object({
-  id: t.String(),
-  ownerId: t.String(),
-  key: t.String(),
-  bucket: t.String(),
-  filename: t.String(),
-  mimeType: t.String(),
-  size: t.Integer(),
+  ...mediaSelectSchema.properties,
   url: t.String(),
-  createdAt: t.String({ format: 'date-time' }),
 });
 export type MediaResource = UnwrapSchema<typeof MediaResourceSchema>;
 
@@ -64,15 +53,13 @@ export function toMediaResource(row: MediaRow, url: string): MediaResource {
   };
 }
 
-const MediaIdParams = t.Object({
-  id: t.String({ format: 'uuid' }),
-});
+const MediaIdParams = t.Pick(mediaSelectSchema, ['id']);
 
 export function createMediaUploadBodySchema(maxBytes = env.MEDIA_MAX_FILE_SIZE) {
   return t.Object({
     file: t.File({
       maxSize: maxBytes,
-      type: [...ALLOWED_MEDIA_MIME_TYPES],
+      type: ALLOWED_MEDIA_MIME_TYPES,
     }),
   });
 }

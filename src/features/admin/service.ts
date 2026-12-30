@@ -1,4 +1,5 @@
 import type { UserRow } from '@/db/schema/users';
+import { setUserPasswordAndRevoke } from '@/features/auth/service';
 import { generateUuidV7 } from '@/lib/crypto';
 import { ConflictError, ForbiddenError, NotFoundError } from '@/lib/errors';
 import { type ExcelColumn, exportObjectsToExcelBuffer, neutralizeFormulaInjection } from '@/lib/excel';
@@ -11,13 +12,21 @@ import { ADMIN_USERS_QUERY_CONFIG } from './repository';
 
 const EXPORT_MAX_ROWS = 1000;
 
+function textCol(
+  header: string,
+  getter: (row: AdminModel.PublicUser) => string,
+  width: number,
+): ExcelColumn<AdminModel.PublicUser> {
+  return { header, type: String, value: (row) => neutralizeFormulaInjection(getter(row)), width };
+}
+
 const EXPORT_COLUMNS: ExcelColumn<AdminModel.PublicUser>[] = [
-  { header: 'ID', type: String, value: (row) => neutralizeFormulaInjection(row.id), width: 38 },
-  { header: 'Email', type: String, value: (row) => neutralizeFormulaInjection(row.email), width: 28 },
-  { header: 'Name', type: String, value: (row) => neutralizeFormulaInjection(row.name), width: 20 },
-  { header: 'Role', type: String, value: (row) => neutralizeFormulaInjection(row.role), width: 12 },
-  { header: 'Status', type: String, value: (row) => neutralizeFormulaInjection(row.status), width: 12 },
-  { header: 'Created At', type: String, value: (row) => neutralizeFormulaInjection(row.createdAt), width: 26 },
+  textCol('ID', (row) => row.id, 38),
+  textCol('Email', (row) => row.email, 28),
+  textCol('Name', (row) => row.name, 20),
+  textCol('Role', (row) => row.role, 12),
+  textCol('Status', (row) => row.status, 12),
+  textCol('Created At', (row) => row.createdAt, 26),
 ];
 
 export async function listUsers(
@@ -42,7 +51,7 @@ export async function exportUsersExcel(url: string): Promise<{ buffer: Buffer; t
 }
 
 export async function getUser(id: string): Promise<AdminModel.PublicUser> {
-  const user = await getServices().authRepo.findUserById(id);
+  const user = await getServices().authRepo.findPublicUserById(id);
   if (!user) {
     throw new NotFoundError('User not found');
   }
@@ -91,14 +100,7 @@ export async function resetUserPassword(actorRole: UserRow['role'], id: string, 
   if (existing.role === 'superadmin' && actorRole !== 'superadmin') {
     throw new ForbiddenError('Only superadmin can reset superadmin password');
   }
-  const passwordHash = await hashPassword(newPassword);
-  await authRepo.withTransaction(async (txRepo) => {
-    await txRepo.updateUser(id, {
-      passwordHash,
-      bumpSessionVersion: true,
-    });
-    await txRepo.revokeAllUserSessions(id, new Date());
-  });
+  await setUserPasswordAndRevoke(id, newPassword);
 }
 
 export async function updateUser(
@@ -117,12 +119,6 @@ export async function updateUser(
   }
 
   const nextEmail = input.email !== undefined ? input.email.trim().toLowerCase() : undefined;
-  if (nextEmail && nextEmail !== existing.email) {
-    const conflict = await authRepo.findUserByEmail(nextEmail);
-    if (conflict && conflict.id !== existing.id) {
-      throw new ConflictError('An account with this email already exists');
-    }
-  }
 
   // 修改邮箱、禁用或降级角色时，递增 sessionVersion 并立即吊销所有 refresh session
   const shouldRevoke =

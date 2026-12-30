@@ -10,9 +10,6 @@ export interface ParsedFieldSpec {
   unique: boolean;
   defaultValue?: string;
   drizzleDef: string;
-  typeboxCreate: string;
-  typeboxUpdate: string;
-  typeboxResource: string;
 }
 
 const VALID_KINDS = new Set<FieldKind>(['text', 'int', 'boolean', 'timestamp', 'uuid']);
@@ -67,35 +64,6 @@ function toDrizzleDef(
   return parts.join('.');
 }
 
-function toTypebox(
-  kind: FieldKind,
-  required: boolean,
-  hasDefault: boolean,
-): { create: string; update: string; resource: string } {
-  const base =
-    kind === 'int'
-      ? 't.Integer()'
-      : kind === 'boolean'
-        ? 't.Boolean()'
-        : kind === 'timestamp'
-          ? "t.String({ format: 'date-time' })"
-          : kind === 'uuid'
-            ? "t.String({ format: 'uuid' })"
-            : 't.String({ minLength: 1 })';
-  if (required) {
-    return {
-      create: hasDefault ? `t.Optional(${base})` : base,
-      update: `t.Optional(${base})`,
-      resource: base,
-    };
-  }
-  return {
-    create: `t.Optional(t.Nullable(${base}))`,
-    update: `t.Optional(t.Nullable(${base}))`,
-    resource: `t.Nullable(${base})`,
-  };
-}
-
 /**
  * 解析字段简写语法，例如:
  * `title:text!,slug:text!:unique,published:boolean=false,summary:text?,views:int=0`
@@ -140,7 +108,6 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
     const required = hasRequiredFlag || (!hasOptionalFlag && defaultValue !== undefined);
     const name = camelCase(rawName);
     const columnName = snakeCase(rawName);
-    const tb = toTypebox(kind, required, defaultValue !== undefined);
 
     return {
       name,
@@ -150,9 +117,6 @@ export function parseFieldSpecs(rawSpecs: string): ParsedFieldSpec[] {
       unique,
       defaultValue,
       drizzleDef: toDrizzleDef(columnName, kind, required, unique, defaultValue, token),
-      typeboxCreate: tb.create,
-      typeboxUpdate: tb.update,
-      typeboxResource: tb.resource,
     };
   });
 }

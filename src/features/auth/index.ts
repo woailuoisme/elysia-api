@@ -48,7 +48,7 @@ const userAuth = new Elysia({ name: 'auth-routes', prefix: '/v1/auth', tags: ['A
     {
       requireAuth: true,
       response: AuthModel.SessionGet.Response,
-      detail: { summary: 'Get current authenticated session user', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Get current authenticated session user' },
     },
     async ({ authUser }) => ({
       user: await AuthService.getSessionUser(authUser.id),
@@ -69,7 +69,7 @@ const userAuth = new Elysia({ name: 'auth-routes', prefix: '/v1/auth', tags: ['A
     {
       requireAuth: true,
       body: AuthModel.SignOutPost.Body,
-      detail: { summary: 'Sign out and revoke session', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Sign out and revoke session' },
     },
     async ({ authUser, body, status }) => {
       await AuthService.signOut(authUser.id, body?.refreshToken);
@@ -81,7 +81,7 @@ const userAuth = new Elysia({ name: 'auth-routes', prefix: '/v1/auth', tags: ['A
     {
       requireAuth: true,
       body: AuthModel.ChangePasswordPost.Body,
-      detail: { summary: 'Change password and revoke existing sessions', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Change password and revoke existing sessions' },
     },
     async ({ authUser, body, status }) => {
       await AuthService.changePassword(authUser.id, body.currentPassword, body.newPassword);
@@ -165,7 +165,7 @@ const adminAuth = new Elysia({ name: 'admin-auth-routes', prefix: '/v1/admin/aut
     {
       requireAdmin: true,
       response: AuthModel.AdminMeGet.Response,
-      detail: { summary: 'Get current administrator profile', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Get current administrator profile' },
     },
     ({ adminUser }) => AuthService.getSessionUser(adminUser.id),
   )
@@ -174,7 +174,7 @@ const adminAuth = new Elysia({ name: 'admin-auth-routes', prefix: '/v1/admin/aut
     {
       requireAdmin: true,
       body: AuthModel.AdminPasswordPatch.Body,
-      detail: { summary: 'Change current administrator password', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Change current administrator password' },
     },
     async ({ adminUser, body, status }) => {
       await AuthService.changePassword(adminUser.id, body.currentPassword, body.newPassword);
@@ -186,7 +186,7 @@ const adminAuth = new Elysia({ name: 'admin-auth-routes', prefix: '/v1/admin/aut
     {
       requireAdmin: true,
       body: AuthModel.SignOutPost.Body,
-      detail: { summary: 'Sign out administrator session', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Sign out administrator session' },
     },
     async ({ adminUser, body, status }) => {
       await AuthService.signOut(adminUser.id, body?.refreshToken);

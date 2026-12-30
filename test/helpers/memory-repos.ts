@@ -1,9 +1,10 @@
 import type { RefreshSessionRow, VerificationPurpose, VerificationTokenRow } from '@/db/schema/auth';
 import type { MediaRow } from '@/db/schema/media';
-import type { UserRow } from '@/db/schema/users';
+import type { PublicUserRow, UserRow } from '@/db/schema/users';
 import type { AdminUsersLister } from '@/features/admin/repository';
 import type { AuthRepository } from '@/features/auth/repository';
 import type { MediaRepository } from '@/features/media/repository';
+import { ConflictError } from '@/lib/errors';
 import type { MailMessage, Mailer } from '@/lib/mailer';
 import type { StorageService } from '@/lib/storage';
 
@@ -25,10 +26,23 @@ export function createMemoryAuthStore() {
       return null;
     },
     async findUserById(id) {
+      const rows = usersById.get(id);
+      return rows ? { ...rows } : null;
+    },
+    async findPublicUserById(id) {
       const user = usersById.get(id);
-      return user ? { ...user } : null;
+      if (!user) {
+        return null;
+      }
+      const { passwordHash: _, sessionVersion: __, ...publicRow } = user;
+      return publicRow;
     },
     async createUser(input) {
+      for (const existing of usersById.values()) {
+        if (existing.email === input.email) {
+          throw new ConflictError('An account with this email already exists');
+        }
+      }
       const row: UserRow = {
         id: input.id,
         email: input.email,
@@ -45,10 +59,17 @@ export function createMemoryAuthStore() {
       usersById.set(row.id, row);
       return { ...row };
     },
-    async updateUser(id, patch) {
+    async updateUser(id, patch, options) {
       const existing = usersById.get(id);
-      if (!existing) {
+      if (!existing || (options?.requireActive && existing.status !== 'active')) {
         return null;
+      }
+      if (patch.email !== undefined && patch.email !== existing.email) {
+        for (const other of usersById.values()) {
+          if (other.id !== id && other.email === patch.email) {
+            throw new ConflictError('An account with this email already exists');
+          }
+        }
       }
       const next: UserRow = {
         ...existing,
@@ -77,9 +98,16 @@ export function createMemoryAuthStore() {
       sessionsByHash.set(row.tokenHash, row);
       return { ...row };
     },
-    async findRefreshSessionByHash(tokenHash) {
-      const row = sessionsByHash.get(tokenHash);
-      return row ? { ...row } : null;
+    async findRefreshSessionWithUserByHash(tokenHash) {
+      const session = sessionsByHash.get(tokenHash);
+      if (!session) {
+        return null;
+      }
+      const user = usersById.get(session.userId);
+      if (!user) {
+        return null;
+      }
+      return { session: { ...session }, user: { ...user } };
     },
     async revokeRefreshSessionByHash(tokenHash, revokedAt, userId) {
       const row = sessionsByHash.get(tokenHash);
@@ -96,14 +124,16 @@ export function createMemoryAuthStore() {
         }
       }
     },
-    async createVerificationToken(input) {
-      const row: VerificationTokenRow = {
-        ...input,
-        usedAt: null,
-        createdAt: new Date(),
-      };
-      tokensByHash.set(row.tokenHash, row);
-      return { ...row };
+    async createVerificationTokens(inputs) {
+      return inputs.map((input) => {
+        const row: VerificationTokenRow = {
+          ...input,
+          usedAt: null,
+          createdAt: new Date(),
+        };
+        tokensByHash.set(row.tokenHash, row);
+        return { ...row };
+      });
     },
     async consumeVerificationToken(tokenHash, purpose: VerificationPurpose, now) {
       const row = tokensByHash.get(tokenHash);
@@ -120,9 +150,10 @@ export function createMemoryAuthStore() {
         }
       }
     },
-    async deleteVerificationTokenById(id) {
+    async deleteVerificationTokensByIds(ids) {
+      const idSet = new Set(ids);
       for (const [key, row] of tokensByHash.entries()) {
-        if (row.id === id) {
+        if (idSet.has(row.id)) {
           tokensByHash.delete(key);
         }
       }
@@ -193,7 +224,10 @@ export function createMemoryAuthStore() {
         });
       }
       return {
-        rows: list.slice(offset, offset + limit).map((u) => Object.assign({}, u)),
+        rows: list.slice(offset, offset + limit).map((u): PublicUserRow => {
+          const { passwordHash: _, sessionVersion: __, ...publicRow } = u;
+          return publicRow;
+        }),
         total: list.length,
       };
     },

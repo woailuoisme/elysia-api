@@ -11,7 +11,7 @@ export const media = new Elysia({ name: 'media-routes', prefix: '/v1/media', tag
       requireAuth: true,
       body: MediaModel.UploadPost.Body,
       response: { 201: MediaModel.UploadPost.Response },
-      detail: { summary: 'Upload a media file', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Upload a media file' },
     },
     async ({ authUser, body, status }) => {
       const resource = await MediaService.upload(authUser.id, body.file);
@@ -26,7 +26,6 @@ export const media = new Elysia({ name: 'media-routes', prefix: '/v1/media', tag
       response: MediaModel.PresignedUrlsPost.Response,
       detail: {
         summary: 'Create a presigned PUT URL for direct client upload',
-        security: [{ bearerAuth: [] }],
       },
     },
     ({ authUser, body }) => MediaService.createPresignedUpload(authUser.id, body),
@@ -37,7 +36,7 @@ export const media = new Elysia({ name: 'media-routes', prefix: '/v1/media', tag
       requireAuth: true,
       query: MediaModel.ListGet.Query,
       response: MediaModel.ListGet.Response,
-      detail: { summary: 'List media files', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'List media files' },
     },
     ({ authUser, query }) => MediaService.list(authUser, query),
   )
@@ -47,7 +46,7 @@ export const media = new Elysia({ name: 'media-routes', prefix: '/v1/media', tag
       requireAuth: true,
       params: MediaModel.ByIdGet.Params,
       response: MediaModel.ByIdGet.Response,
-      detail: { summary: 'Get media metadata and presigned URL', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Get media metadata and presigned URL' },
     },
     ({ authUser, params }) => MediaService.getById(authUser, params.id),
   )
@@ -56,7 +55,7 @@ export const media = new Elysia({ name: 'media-routes', prefix: '/v1/media', tag
     {
       requireAuth: true,
       params: MediaModel.ByIdDelete.Params,
-      detail: { summary: 'Delete media file', security: [{ bearerAuth: [] }] },
+      detail: { summary: 'Delete media file' },
     },
     async ({ authUser, params, status }) => {
       await MediaService.remove(authUser, params.id);

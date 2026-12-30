@@ -1,166 +1,157 @@
 #!/usr/bin/env bun
 import * as prompts from '@clack/prompts';
-import { defineCommand, runMain } from 'citty';
+import { Command } from 'commander';
 import { parseAdminRole, validateAdminEmail, validateAdminName, validateAdminPassword } from '@/lib/admin-account';
 import {
-  ADMIN_CREATE_ARGS,
-  MIGRATE_ARGS,
-  SEED_ARGS,
   executeAdminCreate,
   executeMigrate,
   executeSeed,
   parseSeedCount,
+  withMigrateOptions,
+  withSeedOptions,
 } from '@/lib/cli-commands';
 import { loadDotenvFile } from '../database/env';
 import { version as APP_VERSION } from '../package.json';
 import { crudScaffold } from './scaffold';
 import { runSeedReset } from './seed';
 
-loadDotenvFile();
+export function createCliProgram(): Command {
+  const program = new Command()
+    .name('elysia-api')
+    .version(APP_VERSION)
+    .description('CLI tools for elysia-api (migrations, seeding, admin management, CRUD generator)');
 
-const migrateCommand = defineCommand({
-  meta: { name: 'migrate', description: 'Apply pending Drizzle database migrations' },
-  args: MIGRATE_ARGS,
-  async run({ args }) {
-    await executeMigrate(args.folder);
-    prompts.log.success(`Migrations applied from ${args.folder}`);
-  },
-});
+  const db = program.command('db').description('Database migration and seed commands');
 
-const seedCommand = defineCommand({
-  meta: { name: 'seed', description: 'Seed superadmin and optional fake users via drizzle-seed' },
-  args: SEED_ARGS,
-  async run({ args }) {
-    const result = await executeSeed(args.count);
-    prompts.log.success(`Seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
-  },
-});
+  withMigrateOptions(db.command('migrate').description('Apply pending Drizzle database migrations')).action(
+    async (options: { folder: string }) => {
+      await executeMigrate(options.folder);
+      prompts.log.success(`Migrations applied from ${options.folder}`);
+    },
+  );
 
-const seedResetCommand = defineCommand({
-  meta: { name: 'seed:reset', description: 'Reset database tables and reload seed data' },
-  args: {
-    count: { type: 'string', description: 'Number of fake regular users to generate (default: 0)', default: '0' },
-    yes: { type: 'boolean', description: 'Confirm destructive reset in production', default: false },
-  },
-  async run({ args }) {
-    if (process.env.NODE_ENV === 'production' && !args.yes) {
+  withSeedOptions(db.command('seed').description('Seed superadmin and optional fake users via drizzle-seed')).action(
+    async (options: { count: string }) => {
+      const result = await executeSeed(options.count);
+      prompts.log.success(`Seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
+    },
+  );
+
+  withSeedOptions(
+    db
+      .command('seed:reset')
+      .description('Reset database tables and reload seed data')
+      .option('--yes', 'Confirm destructive reset in production', false),
+  ).action(async (options: { count: string; yes: boolean }) => {
+    if (process.env.NODE_ENV === 'production' && !options.yes) {
       throw new Error('Refusing to run db seed:reset in production without --yes');
     }
-    const result = await runSeedReset(parseSeedCount(args.count));
+    const result = await runSeedReset(parseSeedCount(options.count));
     prompts.log.success(`Reset & seeded admin=${result.adminEmail}, fakeUsers=${result.seededUsers}`);
-  },
-});
+  });
 
-const dbCommand = defineCommand({
-  meta: { name: 'db', description: 'Database migration and seed commands' },
-  subCommands: {
-    migrate: migrateCommand,
-    seed: seedCommand,
-    'seed:reset': seedResetCommand,
-  },
-});
+  const admin = program.command('admin').description('Administrative user commands');
 
-const createAdminCommand = defineCommand({
-  meta: { name: 'create', description: 'Create an admin or superadmin account' },
-  args: ADMIN_CREATE_ARGS,
-  async run({ args }) {
-    let email = args.email?.trim().toLowerCase();
-    let name = args.name?.trim();
-    let password = args.password;
-    const role = parseAdminRole(args.role);
+  admin
+    .command('create')
+    .description('Create an admin or superadmin account')
+    .option('--email <email>', 'Admin email address')
+    .option('--name <name>', 'Display name')
+    .option('--password <password>', 'Password (min 8 chars)')
+    .option('--role <role>', 'Role: admin | superadmin', 'admin')
+    .action(async (options: { email?: string; name?: string; password?: string; role: string }) => {
+      let email = options.email?.trim().toLowerCase();
+      let name = options.name?.trim();
+      let password = options.password;
+      const role = parseAdminRole(options.role);
 
-    if (!email || !name || !password) {
-      prompts.intro('Create administrator account');
-      if (!email) {
-        const input = await prompts.text({
-          message: 'Email address',
-          placeholder: 'admin@example.com',
-          validate: validateAdminEmail,
-        });
-        if (prompts.isCancel(input)) {
-          prompts.cancel('Operation cancelled');
-          return;
+      if (!email || !name || !password) {
+        prompts.intro('Create administrator account');
+        if (!email) {
+          const input = await prompts.text({
+            message: 'Email address',
+            placeholder: 'admin@example.com',
+            validate: validateAdminEmail,
+          });
+          if (prompts.isCancel(input)) {
+            prompts.cancel('Operation cancelled');
+            return;
+          }
+          email = input;
         }
-        email = input;
-      }
-      if (!name) {
-        const input = await prompts.text({
-          message: 'Display name',
-          placeholder: 'Administrator',
-          validate: validateAdminName,
-        });
-        if (prompts.isCancel(input)) {
-          prompts.cancel('Operation cancelled');
-          return;
+        if (!name) {
+          const input = await prompts.text({
+            message: 'Display name',
+            placeholder: 'Administrator',
+            validate: validateAdminName,
+          });
+          if (prompts.isCancel(input)) {
+            prompts.cancel('Operation cancelled');
+            return;
+          }
+          name = input;
         }
-        name = input;
-      }
-      if (!password) {
-        const input = await prompts.password({
-          message: 'Password (min 8 characters)',
-          validate: validateAdminPassword,
-        });
-        if (prompts.isCancel(input)) {
-          prompts.cancel('Operation cancelled');
-          return;
+        if (!password) {
+          const input = await prompts.password({
+            message: 'Password (min 8 characters)',
+            validate: validateAdminPassword,
+          });
+          if (prompts.isCancel(input)) {
+            prompts.cancel('Operation cancelled');
+            return;
+          }
+          password = input;
         }
-        password = input;
       }
-    }
 
-    const result = await executeAdminCreate({ email, name, password, role });
-    if (!result.created) {
-      prompts.log.error(`User already exists: ${result.email}`);
-      process.exitCode = 1;
-      return;
-    }
-    prompts.log.success(`Created ${result.role} account: ${result.email}`);
-  },
-});
-
-const adminCommand = defineCommand({
-  meta: { name: 'admin', description: 'Administrative user commands' },
-  subCommands: { create: createAdminCommand },
-});
-
-const scaffoldCommand = defineCommand({
-  meta: { name: 'crud:scaffold', description: 'Generate or remove an Elysia v2 CRUD feature module' },
-  args: {
-    resource: { type: 'positional', description: 'Resource name (e.g. articles)', required: false },
-    fields: { type: 'string', description: 'Field specs: "title:text!,slug:text!:unique,published:boolean=false"' },
-    label: { type: 'string', description: 'OpenAPI tag label' },
-    interactive: { type: 'boolean', description: 'Interactive prompts', default: false },
-    dryRun: { type: 'boolean', description: 'Preview without writing files', default: false },
-    force: { type: 'boolean', description: 'Overwrite existing files', default: false },
-    skipTests: { type: 'boolean', description: 'Skip smoke test generation', default: false },
-    delete: { type: 'boolean', description: 'Delete generated resource files', default: false },
-    withSchema: { type: 'boolean', description: 'Delete schema file along with --delete', default: false },
-  },
-  async run({ args }) {
-    await crudScaffold(args.resource, {
-      fields: args.fields,
-      label: args.label,
-      interactive: args.interactive,
-      dryRun: args.dryRun,
-      force: args.force,
-      skipTests: args.skipTests,
-      delete: args.delete,
-      withSchema: args.withSchema,
+      const result = await executeAdminCreate({ email, name, password, role });
+      if (!result.created) {
+        prompts.log.error(`User already exists: ${result.email}`);
+        process.exitCode = 1;
+        return;
+      }
+      prompts.log.success(`Created ${result.role} account: ${result.email}`);
     });
-  },
-});
 
-const main = defineCommand({
-  meta: {
-    name: 'elysia-api',
-    version: APP_VERSION,
-    description: 'CLI tools for elysia-api (migrations, seeding, admin management, CRUD scaffold)',
-  },
-  subCommands: {
-    db: dbCommand,
-    admin: adminCommand,
-    'crud:scaffold': scaffoldCommand,
-  },
-});
+  program
+    .command('make:crud')
+    .description('Generate or remove an Elysia v2 CRUD feature module')
+    .argument('[resource]', 'Resource name (e.g. articles)')
+    .option('--fields <specs>', 'Field specs: "title:text!,slug:text!:unique,published:boolean=false"')
+    .option('--label <label>', 'OpenAPI tag label')
+    .option('--interactive', 'Interactive prompts', false)
+    .option('--dry-run', 'Preview without writing files', false)
+    .option('--force', 'Overwrite existing files', false)
+    .option('--skip-tests', 'Skip smoke test generation', false)
+    .option('--delete', 'Delete generated resource files', false)
+    .option('--with-schema', 'Delete schema file along with --delete', false)
+    .action(
+      async (
+        resource: string | undefined,
+        options: {
+          fields?: string;
+          label?: string;
+          interactive: boolean;
+          dryRun: boolean;
+          force: boolean;
+          skipTests: boolean;
+          delete: boolean;
+          withSchema: boolean;
+        },
+      ) => {
+        await crudScaffold(resource, options);
+      },
+    );
 
-await runMain(main);
+  return program;
+}
+
+if (import.meta.main) {
+  loadDotenvFile();
+  createCliProgram()
+    .parseAsync(process.argv)
+    .catch((error: unknown) => {
+      prompts.log.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    });
+}

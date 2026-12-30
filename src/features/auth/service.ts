@@ -5,6 +5,7 @@ import { env } from '@/config/env';
 import { AUTH_TOKEN } from '@/constants';
 import type { VerificationPurpose } from '@/db/schema/auth';
 import type { UserRow } from '@/db/schema/users';
+import { findActivePublicUser } from '@/features/users/service';
 import { isAdminRole } from '@/lib/authz';
 import { generateUuidV7, sha256Hex } from '@/lib/crypto';
 import { ConflictError, ForbiddenError, InvalidTokenError, NotFoundError, UnauthorizedError } from '@/lib/errors';
@@ -16,13 +17,32 @@ import type { AuthRepository } from './repository';
 
 export async function cleanupVerificationTokens(
   tokenRecordIds: readonly string[],
-  authRepo: Pick<AuthRepository, 'deleteVerificationTokenById'> = getServices().authRepo,
+  authRepo: Pick<AuthRepository, 'deleteVerificationTokensByIds'> = getServices().authRepo,
 ): Promise<number> {
   if (tokenRecordIds.length === 0) {
     return 0;
   }
-  const results = await Promise.allSettled(tokenRecordIds.map((id) => authRepo.deleteVerificationTokenById(id)));
-  return results.filter((item) => item.status === 'rejected').length;
+  try {
+    await authRepo.deleteVerificationTokensByIds(tokenRecordIds);
+    return 0;
+  } catch {
+    return tokenRecordIds.length;
+  }
+}
+
+/** 原子更新密码、递增 sessionVersion 并吊销全部刷新会话 */
+export async function setUserPasswordAndRevoke(userId: string, newPassword: string): Promise<void> {
+  const passwordHash = await hashPassword(newPassword);
+  await getServices().authRepo.withTransaction(async (txRepo) => {
+    const updated = await txRepo.updateUser(userId, {
+      passwordHash,
+      bumpSessionVersion: true,
+    });
+    if (!updated) {
+      throw new NotFoundError('User not found');
+    }
+    await txRepo.revokeAllUserSessions(userId, new Date());
+  });
 }
 
 export type AccessTokenSigner = (payload: {
@@ -104,20 +124,22 @@ async function sendDualVerification(user: UserRow, purpose: VerificationPurpose,
   const tokenRecordId = generateUuidV7();
   const otpRecordId = generateUuidV7();
 
-  await authRepo.createVerificationToken({
-    id: tokenRecordId,
-    userId: user.id,
-    purpose,
-    tokenHash: sha256Hex(rawToken),
-    expiresAt,
-  });
-  await authRepo.createVerificationToken({
-    id: otpRecordId,
-    userId: user.id,
-    purpose,
-    tokenHash: hashOtp(purpose, user.email, otp),
-    expiresAt: addSeconds(now, AUTH_TOKEN.OTP_TTL_SECONDS, { in: utc }),
-  });
+  await authRepo.createVerificationTokens([
+    {
+      id: tokenRecordId,
+      userId: user.id,
+      purpose,
+      tokenHash: sha256Hex(rawToken),
+      expiresAt,
+    },
+    {
+      id: otpRecordId,
+      userId: user.id,
+      purpose,
+      tokenHash: hashOtp(purpose, user.email, otp),
+      expiresAt: addSeconds(now, AUTH_TOKEN.OTP_TTL_SECONDS, { in: utc }),
+    },
+  ]);
 
   const message =
     purpose === 'verify_email'
@@ -134,11 +156,7 @@ async function sendDualVerification(user: UserRow, purpose: VerificationPurpose,
 }
 
 export async function getSessionUser(userId: string): Promise<AuthModel.PublicUser> {
-  const user = await getServices().authRepo.findUserById(userId);
-  if (!user || user.status !== 'active') {
-    throw new NotFoundError('User not found');
-  }
-  return AuthModel.toPublicUser(user);
+  return findActivePublicUser(userId);
 }
 
 export async function signUpEmail(
@@ -206,10 +224,11 @@ export async function refresh(
 ): Promise<AuthModel.AuthTokensResponse> {
   const { authRepo } = getServices();
   const tokenHash = sha256Hex(refreshToken);
-  const session = await authRepo.findRefreshSessionByHash(tokenHash);
-  if (!session) {
+  const found = await authRepo.findRefreshSessionWithUserByHash(tokenHash);
+  if (!found) {
     throw new InvalidTokenError('Invalid refresh token');
   }
+  const { session, user } = found;
   const now = new Date();
   if (session.revokedAt) {
     await authRepo.revokeAllUserSessions(session.userId, now);
@@ -220,8 +239,7 @@ export async function refresh(
     throw new InvalidTokenError('Refresh token has expired');
   }
 
-  const user = await authRepo.findUserById(session.userId);
-  if (!user || user.status !== 'active') {
+  if (user.status !== 'active') {
     await authRepo.revokeAllUserSessions(session.userId, now);
     throw new InvalidTokenError('Account is no longer active');
   }
@@ -259,14 +277,7 @@ export async function changePassword(userId: string, currentPassword: string, ne
   if (!ok) {
     throw new UnauthorizedError('Current password is incorrect');
   }
-  const passwordHash = await hashPassword(newPassword);
-  await authRepo.withTransaction(async (txRepo) => {
-    await txRepo.updateUser(userId, {
-      passwordHash,
-      bumpSessionVersion: true,
-    });
-    await txRepo.revokeAllUserSessions(userId, new Date());
-  });
+  await setUserPasswordAndRevoke(userId, newPassword);
 }
 
 export async function verifyEmail(input: AuthModel.VerifyEmailPost['Body']): Promise<void> {

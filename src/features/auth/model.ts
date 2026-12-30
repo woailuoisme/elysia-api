@@ -1,6 +1,12 @@
 import { t, type UnwrapModels, type UnwrapSchema } from 'elysia';
 import { z } from 'zod';
-import { PublicUserSchema, type PublicUser, toPublicUser } from '@/features/users/model';
+import {
+  PasswordSchema,
+  PublicUserSchema,
+  type PublicUser,
+  toPublicUser,
+  userInsertSchema,
+} from '@/features/users/model';
 
 export { PublicUserSchema, type PublicUser, toPublicUser };
 
@@ -67,9 +73,8 @@ const ChangePasswordBody = z
 export const SignUpEmailPost = {
   Body: t.Object(
     {
-      email: t.String({ format: 'email', maxLength: 255 }),
-      password: t.String({ minLength: 8, maxLength: 128, pattern: '\\S' }),
-      name: t.String({ minLength: 1, maxLength: 100 }),
+      ...t.Pick(userInsertSchema, ['email', 'name']).properties,
+      password: PasswordSchema,
     },
     { additionalProperties: false },
   ),
